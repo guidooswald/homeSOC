@@ -7,6 +7,7 @@ import {
   explainPort,
   explainTtl,
   FIELD_EXPLANATIONS,
+  getDetectedHostname,
   TRUST_EXPLANATIONS,
 } from "../utils/explanations";
 import { TuiTooltip } from "./TuiTooltip";
@@ -186,6 +187,7 @@ export function DeviceTable({
             <tbody>
               {devices.map((device) => {
                 const isSelected = selectedId === device.id;
+                const detectedHost = getDetectedHostname(device);
                 const highOrWarn = device.findings.filter(
                   (f) => f.severity === "high" || f.severity === "warning"
                 ).length;
@@ -207,7 +209,15 @@ export function DeviceTable({
                     </td>
 
                     <td>
-                      <div style={{ fontWeight: 700 }}>{device.display_name}</div>
+                      <div style={{ fontWeight: 700 }}>
+                        {device.display_name}
+                        {detectedHost && (
+                          <span className="muted" style={{ fontWeight: 400 }}>
+                            {" "}
+                            ({detectedHost})
+                          </span>
+                        )}
+                      </div>
                       <div
                         style={{
                           display: "flex",

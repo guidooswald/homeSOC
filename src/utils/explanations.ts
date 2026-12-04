@@ -1,4 +1,20 @@
-import { PortInfo, TrustStatus } from "../types/network";
+import { DeviceInfo, PortInfo, TrustStatus } from "../types/network";
+
+export function getDetectedHostname(device: DeviceInfo): string | null {
+  const candidate = (
+    device.hostname ||
+    device.mdns_hostname ||
+    device.netbios?.computer_name ||
+    ""
+  ).trim();
+  if (!candidate) return null;
+  const normalizedHost = candidate.replace(/\.local$/i, "").toLowerCase();
+  const normalizedDisplay = device.display_name.trim().toLowerCase();
+  if (normalizedHost === normalizedDisplay) {
+    return null;
+  }
+  return candidate;
+}
 
 export interface Explanation {
   title: string;

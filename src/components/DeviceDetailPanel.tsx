@@ -10,6 +10,7 @@ import {
   explainPort,
   explainTtl,
   FIELD_EXPLANATIONS,
+  getDetectedHostname,
   TRUST_EXPLANATIONS,
 } from "../utils/explanations";
 import { TuiTooltip } from "./TuiTooltip";
@@ -172,6 +173,8 @@ export function DeviceDetailPanel({
     }
   };
 
+  const detectedHost = getDetectedHostname(device);
+
   return (
     <aside className="pane">
       <div className="pane-header">
@@ -182,7 +185,15 @@ export function DeviceDetailPanel({
       <div className="detail-scroll">
         <div className="detail-header">
           <div>
-            <div className="detail-title">{device.display_name}</div>
+            <div className="detail-title">
+              {device.display_name}
+              {detectedHost && (
+                <span className="muted" style={{ fontWeight: 400 }}>
+                  {" "}
+                  ({detectedHost})
+                </span>
+              )}
+            </div>
             <div className="detail-subtitle">
               {device.ip} · {device.mac ?? "NO_MAC"} ·{" "}
               <TuiTooltip {...explainCategory(device.device_category)} underline>
