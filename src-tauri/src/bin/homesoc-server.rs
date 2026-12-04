@@ -17,7 +17,8 @@ use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
 use homesoc_lib::models::{
-    DeviceMetaUpdate, NetworkInterface, ScanProgress, ScanRequest, ScanResult, StoredDeviceRecord,
+    DeviceMetaUpdate, ImportInventoryResult, InventoryInfo, NetworkInterface, ScanProgress,
+    ScanRequest, ScanResult, StoredDeviceRecord,
 };
 use homesoc_lib::scanner;
 use homesoc_lib::store::InventoryStore;
@@ -161,6 +162,30 @@ async fn get_inventory_handler(
     Ok(Json(store.all_records()))
 }
 
+async fn get_inventory_info_handler(
+    State(state): State<Arc<WebState>>,
+) -> Result<Json<InventoryInfo>, ApiError> {
+    let _guard = state.store_lock.lock().await;
+    let store = InventoryStore::load_from_dir(&state.data_dir).map_err(ApiError::internal)?;
+    Ok(Json(InventoryInfo {
+        path: store.file_path().display().to_string(),
+        record_count: store.len(),
+    }))
+}
+
+async fn import_inventory_handler(
+    State(state): State<Arc<WebState>>,
+    Json(payload): Json<serde_json::Value>,
+) -> Result<Json<ImportInventoryResult>, ApiError> {
+    let _guard = state.store_lock.lock().await;
+    let mut store =
+        InventoryStore::load_from_dir(&state.data_dir).map_err(ApiError::internal)?;
+    let res = store
+        .import_from_value(&payload)
+        .map_err(ApiError::bad_request)?;
+    Ok(Json(res))
+}
+
 #[allow(deprecated)]
 #[tokio::main]
 async fn main() {
@@ -189,6 +214,8 @@ async fn main() {
         .route("/api/scan/events", get(scan_events_handler))
         .route("/api/device/meta", post(update_device_meta_handler))
         .route("/api/inventory", get(get_inventory_handler))
+        .route("/api/inventory/info", get(get_inventory_info_handler))
+        .route("/api/inventory/import", post(import_inventory_handler))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(addr)

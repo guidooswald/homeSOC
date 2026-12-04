@@ -45,6 +45,11 @@ export function DeviceDetailPanel({
     );
   }
 
+  const flashSaved = () => {
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 1800);
+  };
+
   const handleTrustClick = async (status: TrustStatus) => {
     setSaving(true);
     try {
@@ -54,22 +59,26 @@ export function DeviceDetailPanel({
         customName.trim() || null,
         notes.trim() || null
       );
+      flashSaved();
     } finally {
       setSaving(false);
     }
   };
 
-  const handleSaveText = async () => {
+  const handleSaveText = async (onlyIfChanged = false) => {
+    const nextName = customName.trim() || null;
+    const nextNotes = notes.trim() || null;
+    if (
+      onlyIfChanged &&
+      nextName === (device.custom_name ?? null) &&
+      nextNotes === (device.notes ?? null)
+    ) {
+      return;
+    }
     setSaving(true);
     try {
-      await onUpdateMeta(
-        device.id,
-        device.trust_status,
-        customName.trim() || null,
-        notes.trim() || null
-      );
-      setSavedNotice(true);
-      setTimeout(() => setSavedNotice(false), 1800);
+      await onUpdateMeta(device.id, device.trust_status, nextName, nextNotes);
+      flashSaved();
     } finally {
       setSaving(false);
     }
@@ -96,7 +105,7 @@ export function DeviceDetailPanel({
             <span>Trust Classification &amp; Operator Label</span>
             {savedNotice && (
               <span style={{ color: "var(--safe)", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <Check size={12} /> Saved
+                <Check size={12} /> Saved locally
               </span>
             )}
           </div>
@@ -125,18 +134,20 @@ export function DeviceDetailPanel({
               placeholder="Custom device name (e.g. Living Room Apple TV)"
               value={customName}
               onChange={(e) => setCustomName(e.target.value)}
+              onBlur={() => void handleSaveText(true)}
             />
             <textarea
               className="textarea"
               placeholder="Security notes, physical location, owner..."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
+              onBlur={() => void handleSaveText(true)}
             />
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                onClick={handleSaveText}
+                onClick={() => void handleSaveText(false)}
                 disabled={saving}
               >
                 <Save size={13} />

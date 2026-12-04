@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   cancelScan,
+  getInventoryInfo,
   getRuntimeMode,
+  getSavedInventory,
+  importInventory,
   listInterfaces,
   startScan,
   subscribeScanProgress,
@@ -9,11 +12,14 @@ import {
 } from "./api/client";
 import {
   DeviceInfo,
+  HomeSocExportBundle,
+  InventoryInfo,
   NetworkInterface,
   ScanProfile,
   ScanProgress,
   ScanRequest,
   ScanResult,
+  StoredDeviceRecord,
   TrustStatus,
 } from "./types/network";
 import { HeaderBar, ProfileMode } from "./components/HeaderBar";
@@ -52,6 +58,82 @@ function ipToNum(ip: string): number {
     .reduce((acc, oct) => (acc << 8) + (parseInt(oct, 10) || 0), 0) >>> 0;
 }
 
+function applyMetaToDevice(
+  d: DeviceInfo,
+  trustStatus: TrustStatus,
+  customName: string | null,
+  notes: string | null
+): DeviceInfo {
+  const nextDisplay =
+    customName ||
+    d.upnp?.friendly_name ||
+    d.mdns_hostname?.replace(/\.local$/, "") ||
+    d.netbios?.computer_name ||
+    d.hostname ||
+    (d.vendor ? `${d.vendor} (${d.ip})` : d.ip);
+  const filteredFindings = d.findings.filter(
+    (f) => f.title !== "Unclassified device" && f.title !== "Flagged by operator"
+  );
+  if (trustStatus === "unknown" && !d.is_gateway) {
+    filteredFindings.unshift({
+      severity: "info",
+      title: "Unclassified device",
+      detail: "Device has not been marked as Safe, Suspicious, or Untrusted yet.",
+    });
+  } else if (trustStatus === "suspicious" || trustStatus === "untrusted") {
+    filteredFindings.unshift({
+      severity: "high",
+      title: "Flagged by operator",
+      detail: `Device is currently marked as ${trustStatus}.`,
+    });
+  }
+  return {
+    ...d,
+    trust_status: trustStatus,
+    custom_name: customName,
+    notes,
+    display_name: nextDisplay,
+    findings: filteredFindings,
+  };
+}
+
+function deviceFromStoredRecord(rec: StoredDeviceRecord): DeviceInfo {
+  const ip = rec.last_ip || "—";
+  const display = rec.custom_name || rec.last_display_name || rec.last_vendor || rec.id;
+  return applyMetaToDevice(
+    {
+      id: rec.id,
+      ip,
+      mac: rec.last_mac ?? (rec.id.includes(":") ? rec.id : null),
+      vendor: rec.last_vendor,
+      is_randomized_mac: false,
+      is_gateway: false,
+      is_local_host: false,
+      hostname: null,
+      display_name: display,
+      device_category: "Saved Inventory",
+      os_hint: null,
+      latency_ms: null,
+      ttl: null,
+      open_ports: [],
+      mdns_hostname: null,
+      mdns_services: [],
+      upnp: null,
+      netbios: null,
+      findings: [],
+      trust_status: rec.trust_status,
+      custom_name: rec.custom_name,
+      notes: rec.notes,
+      first_seen: rec.first_seen,
+      last_seen: rec.last_seen,
+      online: false,
+    },
+    rec.trust_status,
+    rec.custom_name,
+    rec.notes
+  );
+}
+
 export function App() {
   const runtimeMode = useMemo(() => getRuntimeMode(), []);
   const [interfaces, setInterfaces] = useState<NetworkInterface[]>([]);
@@ -64,6 +146,8 @@ export function App() {
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [inventoryInfo, setInventoryInfo] = useState<InventoryInfo | null>(null);
 
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
@@ -90,9 +174,19 @@ export function App() {
     }
   }, []);
 
+  const refreshInventoryInfo = useCallback(async () => {
+    try {
+      const info = await getInventoryInfo();
+      setInventoryInfo(info);
+    } catch {
+      // Ignore if backend is still starting or running an older server build
+    }
+  }, []);
+
   useEffect(() => {
     loadInterfaces();
-  }, [loadInterfaces]);
+    refreshInventoryInfo();
+  }, [loadInterfaces, refreshInventoryInfo]);
 
   useEffect(() => {
     let active = true;
@@ -165,6 +259,7 @@ export function App() {
       ) {
         setSelectedDeviceId(result.devices[0].id);
       }
+      await refreshInventoryInfo();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.toLowerCase().includes("cancelled")) {
@@ -197,35 +292,11 @@ export function App() {
     });
 
     setDevices((prev) =>
-      prev.map((d) => {
-        if (d.id !== deviceId) return d;
-        const nextDisplay = customName || d.upnp?.friendly_name || d.mdns_hostname?.replace(/\.local$/, "") || d.netbios?.computer_name || d.hostname || (d.vendor ? `${d.vendor} (${d.ip})` : d.ip);
-        const filteredFindings = d.findings.filter(
-          (f) => f.title !== "Unclassified device" && f.title !== "Flagged by operator"
-        );
-        if (trustStatus === "unknown" && !d.is_gateway) {
-          filteredFindings.unshift({
-            severity: "info",
-            title: "Unclassified device",
-            detail: "Device has not been marked as Safe, Suspicious, or Untrusted yet.",
-          });
-        } else if (trustStatus === "suspicious" || trustStatus === "untrusted") {
-          filteredFindings.unshift({
-            severity: "high",
-            title: "Flagged by operator",
-            detail: `Device is currently marked as ${trustStatus}.`,
-          });
-        }
-        return {
-          ...d,
-          trust_status: trustStatus,
-          custom_name: customName,
-          notes,
-          display_name: nextDisplay,
-          findings: filteredFindings,
-        };
-      })
+      prev.map((d) =>
+        d.id === deviceId ? applyMetaToDevice(d, trustStatus, customName, notes) : d
+      )
     );
+    await refreshInventoryInfo();
   };
 
   const filteredDevices = useMemo(() => {
@@ -294,21 +365,90 @@ export function App() {
     [devices, selectedDeviceId]
   );
 
-  const handleExportJson = () => {
-    const payload = {
-      exported_at: new Date().toISOString(),
-      cidr: scanResult?.cidr ?? cidr,
-      devices: filteredDevices,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `homesoc-scan-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleExportJson = async () => {
+    setError(null);
+    try {
+      const savedInventory = await getSavedInventory();
+      const payload: HomeSocExportBundle = {
+        app: "HomeSOC",
+        schema_version: 1,
+        exported_at: new Date().toISOString(),
+        cidr: scanResult?.cidr ?? cidr,
+        inventory: savedInventory,
+        scan_devices: devices,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `homesoc-backup-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setNotice(
+        `Exported ${savedInventory.length} inventory record(s) and ${devices.length} scanned device(s).`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleImportJson = async (file: File) => {
+    setError(null);
+    setNotice(null);
+    try {
+      const text = await file.text();
+      const parsed: unknown = JSON.parse(text);
+      const result = await importInventory(parsed);
+      const [savedRecords] = await Promise.all([
+        getSavedInventory(),
+        refreshInventoryInfo(),
+      ]);
+      const byId = new Map(savedRecords.map((r) => [r.id.toUpperCase(), r]));
+
+      if (devices.length > 0) {
+        setDevices((prev) =>
+          prev.map((d) => {
+            const rec = byId.get(d.id.toUpperCase());
+            if (!rec) return d;
+            return applyMetaToDevice(d, rec.trust_status, rec.custom_name, rec.notes);
+          })
+        );
+      } else {
+        const parsedObj =
+          parsed && typeof parsed === "object" && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : null;
+        const importedScanDevices = Array.isArray(parsedObj?.scan_devices)
+          ? (parsedObj.scan_devices as DeviceInfo[])
+          : Array.isArray(parsedObj?.devices)
+            ? (parsedObj.devices as DeviceInfo[])
+            : [];
+
+        if (importedScanDevices.length > 0) {
+          const hydrated = importedScanDevices.map((d) => {
+            const rec = byId.get(d.id.toUpperCase());
+            const base = { ...d, online: false };
+            return rec
+              ? applyMetaToDevice(base, rec.trust_status, rec.custom_name, rec.notes)
+              : base;
+          });
+          setDevices(hydrated);
+          setSelectedDeviceId(hydrated[0].id);
+        } else if (savedRecords.length > 0) {
+          const hydrated = savedRecords.map(deviceFromStoredRecord);
+          setDevices(hydrated);
+          setSelectedDeviceId(hydrated[0].id);
+        }
+      }
+
+      setNotice(
+        `Imported ${result.imported_count} device(s) (${result.added_count} new, ${result.updated_count} updated) into local inventory (${result.total_records} total).`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   return (
@@ -336,11 +476,25 @@ export function App() {
       />
 
       <main className="main-content">
+        {notice && (
+          <div className="notice-banner">
+            <span>{notice}</span>
+            <button
+              className="btn btn-sm"
+              type="button"
+              onClick={() => setNotice(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         <SummaryCards devices={devices} scanResult={scanResult} />
 
         <div className="workspace-split">
           <DeviceTable
             devices={filteredDevices}
+            canExport={devices.length > 0 || (inventoryInfo?.record_count ?? 0) > 0}
             selectedId={selectedDeviceId}
             onSelect={setSelectedDeviceId}
             search={search}
@@ -349,7 +503,8 @@ export function App() {
             onFilterChange={setFilter}
             sortBy={sortBy}
             onSortChange={setSortBy}
-            onExportJson={handleExportJson}
+            onExportJson={() => void handleExportJson()}
+            onImportJson={(file) => void handleImportJson(file)}
           />
 
           <DeviceDetailPanel
@@ -357,6 +512,18 @@ export function App() {
             onUpdateMeta={handleUpdateMeta}
           />
         </div>
+
+        {inventoryInfo && (
+          <div className="storage-strip">
+            <span>
+              Local inventory (outside Git):{" "}
+              <span className="mono">{inventoryInfo.path}</span>
+            </span>
+            <span className="mono">
+              {inventoryInfo.record_count} saved device record(s)
+            </span>
+          </div>
+        )}
       </main>
     </div>
   );

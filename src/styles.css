@@ -254,6 +254,29 @@ body,
   gap: 10px;
 }
 
+.notice-banner {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--safe-dim);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  color: #a7f3d0;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.storage-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 0 2px;
+}
+
 /* Main Content */
 .main-content {
   flex: 1;

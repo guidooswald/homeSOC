@@ -174,3 +174,17 @@ pub struct StoredDeviceRecord {
     pub last_vendor: Option<String>,
     pub last_display_name: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InventoryInfo {
+    pub path: String,
+    pub record_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportInventoryResult {
+    pub imported_count: usize,
+    pub added_count: usize,
+    pub updated_count: usize,
+    pub total_records: usize,
+}

@@ -8,3 +8,9 @@ src-tauri/gen/schemas/
 *.log
 .DS_Store
 Thumbs.db
+
+# Local HomeSOC persistence & exported backups
+.homesoc-data/
+inventory.json
+homesoc-backup-*.json
+homesoc-scan-*.json

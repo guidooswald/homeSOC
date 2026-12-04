@@ -11,7 +11,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 
 use crate::models::{
-    DeviceMetaUpdate, NetworkInterface, ScanRequest, ScanResult, StoredDeviceRecord,
+    DeviceMetaUpdate, ImportInventoryResult, InventoryInfo, NetworkInterface, ScanRequest,
+    ScanResult, StoredDeviceRecord,
 };
 use crate::store::InventoryStore;
 
@@ -87,6 +88,26 @@ async fn get_saved_inventory(state: State<'_, AppState>) -> Result<Vec<StoredDev
     Ok(store.all_records())
 }
 
+#[tauri::command]
+async fn get_inventory_info(state: State<'_, AppState>) -> Result<InventoryInfo, String> {
+    let _guard = state.store_lock.lock().await;
+    let store = InventoryStore::load_from_dir(&state.data_dir)?;
+    Ok(InventoryInfo {
+        path: store.file_path().display().to_string(),
+        record_count: store.len(),
+    })
+}
+
+#[tauri::command]
+async fn import_inventory(
+    state: State<'_, AppState>,
+    payload: serde_json::Value,
+) -> Result<ImportInventoryResult, String> {
+    let _guard = state.store_lock.lock().await;
+    let mut store = InventoryStore::load_from_dir(&state.data_dir)?;
+    store.import_from_value(&payload)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[allow(deprecated)]
 pub fn run() {
@@ -122,6 +143,8 @@ pub fn run() {
             cancel_scan,
             update_device_meta,
             get_saved_inventory,
+            get_inventory_info,
+            import_inventory,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeSOC Tauri application");

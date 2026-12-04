@@ -135,3 +135,37 @@ export interface DeviceMetaUpdate {
   custom_name: string | null;
   notes: string | null;
 }
+
+export interface StoredDeviceRecord {
+  id: string;
+  trust_status: TrustStatus;
+  custom_name: string | null;
+  notes: string | null;
+  first_seen: string;
+  last_seen: string;
+  last_ip: string | null;
+  last_mac: string | null;
+  last_vendor: string | null;
+  last_display_name: string | null;
+}
+
+export interface InventoryInfo {
+  path: string;
+  record_count: number;
+}
+
+export interface ImportInventoryResult {
+  imported_count: number;
+  added_count: number;
+  updated_count: number;
+  total_records: number;
+}
+
+export interface HomeSocExportBundle {
+  app: "HomeSOC";
+  schema_version: 1;
+  exported_at: string;
+  cidr: string;
+  inventory: StoredDeviceRecord[];
+  scan_devices: DeviceInfo[];
+}

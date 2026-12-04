@@ -2,10 +2,13 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   DeviceMetaUpdate,
+  ImportInventoryResult,
+  InventoryInfo,
   NetworkInterface,
   ScanProgress,
   ScanRequest,
   ScanResult,
+  StoredDeviceRecord,
 } from "../types/network";
 
 export type RuntimeMode = "tauri" | "web";
@@ -87,6 +90,32 @@ export async function updateDeviceMeta(update: DeviceMetaUpdate): Promise<void> 
   await apiRequest<{ ok: boolean }>("/api/device/meta", {
     method: "POST",
     body: JSON.stringify(update),
+  });
+}
+
+export async function getSavedInventory(): Promise<StoredDeviceRecord[]> {
+  if (isTauri()) {
+    return invoke<StoredDeviceRecord[]>("get_saved_inventory");
+  }
+  return apiRequest<StoredDeviceRecord[]>("/api/inventory");
+}
+
+export async function getInventoryInfo(): Promise<InventoryInfo> {
+  if (isTauri()) {
+    return invoke<InventoryInfo>("get_inventory_info");
+  }
+  return apiRequest<InventoryInfo>("/api/inventory/info");
+}
+
+export async function importInventory(
+  payload: unknown
+): Promise<ImportInventoryResult> {
+  if (isTauri()) {
+    return invoke<ImportInventoryResult>("import_inventory", { payload });
+  }
+  return apiRequest<ImportInventoryResult>("/api/inventory/import", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 

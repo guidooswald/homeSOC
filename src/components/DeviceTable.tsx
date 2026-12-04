@@ -1,4 +1,5 @@
-import { Download, Search } from "lucide-react";
+import { useRef } from "react";
+import { Download, Search, Upload } from "lucide-react";
 import { DeviceInfo, TrustStatus } from "../types/network";
 
 export type FilterKey =
@@ -13,6 +14,7 @@ export type SortKey = "ip" | "ports" | "trust" | "vendor";
 
 interface DeviceTableProps {
   devices: DeviceInfo[];
+  canExport: boolean;
   selectedId: string | null;
   onSelect: (id: string) => void;
   search: string;
@@ -22,6 +24,7 @@ interface DeviceTableProps {
   sortBy: SortKey;
   onSortChange: (sort: SortKey) => void;
   onExportJson: () => void;
+  onImportJson: (file: File) => void;
 }
 
 const TRUST_LABEL: Record<TrustStatus, string> = {
@@ -33,6 +36,7 @@ const TRUST_LABEL: Record<TrustStatus, string> = {
 
 export function DeviceTable({
   devices,
+  canExport,
   selectedId,
   onSelect,
   search,
@@ -42,7 +46,9 @@ export function DeviceTable({
   sortBy,
   onSortChange,
   onExportJson,
+  onImportJson,
 }: DeviceTableProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   return (
     <div className="panel">
       <div className="panel-toolbar">
@@ -91,12 +97,36 @@ export function DeviceTable({
             <option value="vendor">Sort: Vendor</option>
           </select>
 
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                onImportJson(file);
+              }
+              e.target.value = "";
+            }}
+          />
+
+          <button
+            className="btn"
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            title="Import previously exported trust status, custom names, notes, and scan data from JSON"
+          >
+            <Upload size={14} />
+            Import
+          </button>
+
           <button
             className="btn"
             type="button"
             onClick={onExportJson}
-            disabled={devices.length === 0}
-            title="Export visible devices as JSON"
+            disabled={!canExport}
+            title="Export full inventory (trust, names, notes) and scan data as JSON"
           >
             <Download size={14} />
             Export
