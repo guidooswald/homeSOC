@@ -12,5 +12,6 @@ Thumbs.db
 # Local HomeSOC persistence & exported backups
 .homesoc-data/
 inventory.json
+last_scan.json
 homesoc-backup-*.json
 homesoc-scan-*.json

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   cancelScan,
   getInventoryInfo,
+  getLastScan,
   getRuntimeMode,
   getSavedInventory,
   importInventory,
@@ -183,10 +184,59 @@ export function App() {
     }
   }, []);
 
+  const handleLoadSaved = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setError(null);
+        setNotice(null);
+      }
+      try {
+        const [lastScan, savedInventory] = await Promise.all([
+          getLastScan().catch(() => null),
+          getSavedInventory().catch(() => [] as StoredDeviceRecord[]),
+        ]);
+        await refreshInventoryInfo();
+
+        if (lastScan && lastScan.devices.length > 0) {
+          setScanResult(lastScan);
+          setDevices(lastScan.devices);
+          setSelectedDeviceId((prev) =>
+            prev && lastScan.devices.some((d) => d.id === prev)
+              ? prev
+              : lastScan.devices[0].id
+          );
+          if (!silent) {
+            setNotice(
+              `Loaded ${lastScan.devices.length} device(s) and latest metadata from last local scan.`
+            );
+          }
+        } else if (savedInventory.length > 0) {
+          const hydrated = savedInventory.map(deviceFromStoredRecord);
+          setDevices(hydrated);
+          setSelectedDeviceId((prev) =>
+            prev && hydrated.some((d) => d.id === prev) ? prev : hydrated[0].id
+          );
+          if (!silent) {
+            setNotice(
+              `Loaded ${hydrated.length} saved device(s) from local inventory.json.`
+            );
+          }
+        } else if (!silent) {
+          setNotice("No saved local scan or inventory found yet.");
+        }
+      } catch (err) {
+        if (!silent) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      }
+    },
+    [refreshInventoryInfo]
+  );
+
   useEffect(() => {
     loadInterfaces();
-    refreshInventoryInfo();
-  }, [loadInterfaces, refreshInventoryInfo]);
+    void handleLoadSaved(true);
+  }, [loadInterfaces, handleLoadSaved]);
 
   useEffect(() => {
     let active = true;
@@ -505,6 +555,7 @@ export function App() {
             onSortChange={setSortBy}
             onExportJson={() => void handleExportJson()}
             onImportJson={(file) => void handleImportJson(file)}
+            onLoadSaved={() => void handleLoadSaved(false)}
           />
 
           <DeviceDetailPanel

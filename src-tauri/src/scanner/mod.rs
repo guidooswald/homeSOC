@@ -281,7 +281,7 @@ pub fn build_findings(
     findings
 }
 
-fn choose_display_name(
+pub fn choose_display_name(
     custom_name: Option<&str>,
     upnp: Option<&UpnpInfo>,
     mdns_hostname: Option<&str>,

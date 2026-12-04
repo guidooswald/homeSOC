@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { Download, Search, Upload } from "lucide-react";
+import { Download, FolderOpen, Search, Upload } from "lucide-react";
 import { DeviceInfo, TrustStatus } from "../types/network";
 
 export type FilterKey =
@@ -25,6 +25,7 @@ interface DeviceTableProps {
   onSortChange: (sort: SortKey) => void;
   onExportJson: () => void;
   onImportJson: (file: File) => void;
+  onLoadSaved: () => void;
 }
 
 const TRUST_LABEL: Record<TrustStatus, string> = {
@@ -47,6 +48,7 @@ export function DeviceTable({
   onSortChange,
   onExportJson,
   onImportJson,
+  onLoadSaved,
 }: DeviceTableProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   return (
@@ -114,6 +116,16 @@ export function DeviceTable({
           <button
             className="btn"
             type="button"
+            onClick={onLoadSaved}
+            title="Reload last scan and latest saved metadata from local JSON"
+          >
+            <FolderOpen size={14} />
+            Load Saved
+          </button>
+
+          <button
+            className="btn"
+            type="button"
             onClick={() => fileInputRef.current?.click()}
             title="Import previously exported trust status, custom names, notes, and scan data from JSON"
           >
@@ -142,8 +154,17 @@ export function DeviceTable({
           <div style={{ maxWidth: 360 }}>
             Click <strong>Scan Network</strong> above to discover active IP
             addresses, MAC addresses, OUI vendors, open ports, banners, mDNS,
-            UPnP, and NetBIOS details on your LAN.
+            UPnP, and NetBIOS details on your LAN, or load previously saved
+            local data.
           </div>
+          <button
+            className="btn btn-primary"
+            type="button"
+            onClick={onLoadSaved}
+          >
+            <FolderOpen size={14} />
+            Load Saved
+          </button>
         </div>
       ) : (
         <div className="table-scroll">

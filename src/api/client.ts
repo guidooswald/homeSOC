@@ -107,6 +107,13 @@ export async function getInventoryInfo(): Promise<InventoryInfo> {
   return apiRequest<InventoryInfo>("/api/inventory/info");
 }
 
+export async function getLastScan(): Promise<ScanResult | null> {
+  if (isTauri()) {
+    return invoke<ScanResult | null>("get_last_scan");
+  }
+  return apiRequest<ScanResult | null>("/api/scan/last");
+}
+
 export async function importInventory(
   payload: unknown
 ): Promise<ImportInventoryResult> {

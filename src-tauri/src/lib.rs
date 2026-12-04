@@ -58,6 +58,10 @@ async fn start_scan(
         *active = None;
     }
 
+    if let Ok(ref res) = result {
+        let _ = InventoryStore::save_last_scan(&state.data_dir, res);
+    }
+
     result
 }
 
@@ -96,6 +100,13 @@ async fn get_inventory_info(state: State<'_, AppState>) -> Result<InventoryInfo,
         path: store.file_path().display().to_string(),
         record_count: store.len(),
     })
+}
+
+#[tauri::command]
+async fn get_last_scan(state: State<'_, AppState>) -> Result<Option<ScanResult>, String> {
+    let _guard = state.store_lock.lock().await;
+    let store = InventoryStore::load_from_dir(&state.data_dir)?;
+    InventoryStore::load_last_scan(&state.data_dir, &store)
 }
 
 #[tauri::command]
@@ -144,6 +155,7 @@ pub fn run() {
             update_device_meta,
             get_saved_inventory,
             get_inventory_info,
+            get_last_scan,
             import_inventory,
         ])
         .run(tauri::generate_context!())

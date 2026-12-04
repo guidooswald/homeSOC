@@ -6,7 +6,7 @@ use chrono::Utc;
 use serde_json::Value;
 
 use crate::models::{
-    DeviceMetaUpdate, ImportInventoryResult, StoredDeviceRecord, TrustStatus,
+    DeviceMetaUpdate, ImportInventoryResult, ScanResult, StoredDeviceRecord, TrustStatus,
 };
 
 pub struct InventoryStore {
@@ -278,6 +278,72 @@ impl InventoryStore {
             .map_err(|e| format!("Failed to commit inventory file: {e}"))?;
         Ok(())
     }
+
+    pub fn save_last_scan(app_data_dir: &Path, result: &ScanResult) -> Result<(), String> {
+        fs::create_dir_all(app_data_dir)
+            .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+        let path = app_data_dir.join("last_scan.json");
+        let tmp_path = path.with_extension("json.tmp");
+        let json = serde_json::to_string_pretty(result)
+            .map_err(|e| format!("Failed to serialize last scan: {e}"))?;
+        fs::write(&tmp_path, json)
+            .map_err(|e| format!("Failed to write temporary last scan file: {e}"))?;
+        if path.exists() {
+            let _ = fs::remove_file(&path);
+        }
+        fs::rename(&tmp_path, &path)
+            .map_err(|e| format!("Failed to commit last scan file: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_last_scan(
+        app_data_dir: &Path,
+        store: &InventoryStore,
+    ) -> Result<Option<ScanResult>, String> {
+        let path = app_data_dir.join("last_scan.json");
+        if !path.exists() {
+            return Ok(None);
+        }
+        let content = fs::read_to_string(&path)
+            .map_err(|e| format!("Failed to read last scan file: {e}"))?;
+        if content.trim().is_empty() {
+            return Ok(None);
+        }
+        let mut result: ScanResult = serde_json::from_str(&content)
+            .map_err(|e| format!("Failed to parse last scan JSON: {e}"))?;
+
+        for device in &mut result.devices {
+            let norm_id = normalize_id(&device.id);
+            if let Some(rec) = store.get(&device.id).or_else(|| store.get(&norm_id)) {
+                device.trust_status = rec.trust_status;
+                device.custom_name = rec.custom_name.clone();
+                device.notes = rec.notes.clone();
+                if !rec.first_seen.trim().is_empty() {
+                    device.first_seen = rec.first_seen.clone();
+                }
+                if !rec.last_seen.trim().is_empty() {
+                    device.last_seen = rec.last_seen.clone();
+                }
+                device.display_name = crate::scanner::choose_display_name(
+                    device.custom_name.as_deref(),
+                    device.upnp.as_ref(),
+                    device.mdns_hostname.as_deref(),
+                    device.netbios.as_ref(),
+                    device.hostname.as_deref(),
+                    device.vendor.as_deref(),
+                    &device.ip,
+                );
+                device.findings = crate::scanner::build_findings(
+                    device.is_gateway,
+                    device.is_randomized_mac,
+                    device.trust_status,
+                    &device.open_ports,
+                );
+            }
+        }
+
+        Ok(Some(result))
+    }
 }
 
 #[cfg(test)]
@@ -413,6 +479,75 @@ mod tests {
         let mut store = InventoryStore::load_from_dir(&dir).expect("load");
         assert!(store.import_from_value(&json!({"hello": "world"})).is_err());
         assert!(store.import_from_value(&json!([])).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saves_and_loads_last_scan_with_merged_metadata() {
+        use crate::models::DeviceInfo;
+
+        let dir = std::env::temp_dir().join("homesoc_last_scan_merge_test");
+        let _ = fs::remove_dir_all(&dir);
+
+        let scan = ScanResult {
+            cidr: "192.168.1.0/24".to_string(),
+            started_at: "2026-12-04T10:00:00Z".to_string(),
+            finished_at: "2026-12-04T10:00:10Z".to_string(),
+            duration_ms: 10000,
+            devices: vec![DeviceInfo {
+                id: "00:11:32:A1:60:21".to_string(),
+                ip: "192.168.1.11".to_string(),
+                mac: Some("00:11:32:A1:60:21".to_string()),
+                vendor: Some("Synology Inc".to_string()),
+                is_randomized_mac: false,
+                is_gateway: false,
+                is_local_host: false,
+                hostname: Some("oswnas".to_string()),
+                display_name: "oswnas".to_string(),
+                device_category: "NAS / Storage".to_string(),
+                os_hint: Some("Linux".to_string()),
+                latency_ms: Some(1),
+                ttl: Some(64),
+                open_ports: vec![],
+                mdns_hostname: None,
+                mdns_services: vec![],
+                upnp: None,
+                netbios: None,
+                findings: vec![],
+                trust_status: TrustStatus::Unknown,
+                custom_name: None,
+                notes: None,
+                first_seen: "2026-12-04T10:00:00Z".to_string(),
+                last_seen: "2026-12-04T10:00:10Z".to_string(),
+                online: true,
+            }],
+        };
+
+        InventoryStore::save_last_scan(&dir, &scan).expect("save last scan");
+
+        let mut store = InventoryStore::load_from_dir(&dir).expect("load store");
+        store
+            .update_meta(
+                &DeviceMetaUpdate {
+                    device_id: "00:11:32:A1:60:21".to_string(),
+                    trust_status: TrustStatus::Safe,
+                    custom_name: Some("Home Synology".to_string()),
+                    notes: Some("Primary NAS".to_string()),
+                },
+                "2026-12-04T10:05:00Z",
+            )
+            .expect("update meta");
+
+        let loaded = InventoryStore::load_last_scan(&dir, &store)
+            .expect("load last scan")
+            .expect("some scan");
+        assert_eq!(loaded.devices.len(), 1);
+        let d = &loaded.devices[0];
+        assert_eq!(d.trust_status, TrustStatus::Safe);
+        assert_eq!(d.custom_name.as_deref(), Some("Home Synology"));
+        assert_eq!(d.notes.as_deref(), Some("Primary NAS"));
+        assert_eq!(d.display_name, "Home Synology");
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

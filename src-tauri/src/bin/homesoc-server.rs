@@ -108,7 +108,10 @@ async fn start_scan_handler(
     }
 
     match result {
-        Ok(res) => Ok(Json(res)),
+        Ok(res) => {
+            let _ = InventoryStore::save_last_scan(&state.data_dir, &res);
+            Ok(Json(res))
+        }
         Err(msg) if msg.to_ascii_lowercase().contains("cancelled") => {
             Err(ApiError::bad_request(msg))
         }
@@ -173,6 +176,15 @@ async fn get_inventory_info_handler(
     }))
 }
 
+async fn get_last_scan_handler(
+    State(state): State<Arc<WebState>>,
+) -> Result<Json<Option<ScanResult>>, ApiError> {
+    let _guard = state.store_lock.lock().await;
+    let store = InventoryStore::load_from_dir(&state.data_dir).map_err(ApiError::internal)?;
+    let last = InventoryStore::load_last_scan(&state.data_dir, &store).map_err(ApiError::internal)?;
+    Ok(Json(last))
+}
+
 async fn import_inventory_handler(
     State(state): State<Arc<WebState>>,
     Json(payload): Json<serde_json::Value>,
@@ -210,6 +222,7 @@ async fn main() {
         .route("/api/health", get(health_handler))
         .route("/api/interfaces", get(list_interfaces_handler))
         .route("/api/scan", post(start_scan_handler))
+        .route("/api/scan/last", get(get_last_scan_handler))
         .route("/api/scan/cancel", post(cancel_scan_handler))
         .route("/api/scan/events", get(scan_events_handler))
         .route("/api/device/meta", post(update_device_meta_handler))
