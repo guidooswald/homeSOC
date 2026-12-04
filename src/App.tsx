@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   cancelScan,
   getInventoryInfo,
@@ -167,6 +175,77 @@ export function App() {
   const [filter, setFilter] = useState<FilterKey>("all");
   const [sortBy, setSortBy] = useState<SortKey>("ip");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [railOpen, setRailOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("homesoc.ui.railOpen");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
+  const [inspectorWidth, setInspectorWidth] = useState<number>(() => {
+    try {
+      const raw = Number(localStorage.getItem("homesoc.ui.inspectorWidth"));
+      return Number.isFinite(raw) && raw >= 280 && raw <= 1200 ? raw : 460;
+    } catch {
+      return 460;
+    }
+  });
+  const [draggingSplit, setDraggingSplit] = useState(false);
+  const muxRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("homesoc.ui.railOpen", String(railOpen));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [railOpen]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("homesoc.ui.inspectorWidth", String(Math.round(inspectorWidth)));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [inspectorWidth]);
+
+  const handleSplitterPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      setDraggingSplit(true);
+      const prevCursor = document.body.style.cursor;
+      const prevSelect = document.body.style.userSelect;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const container = muxRef.current;
+        if (!container) return;
+        const rect = container.getBoundingClientRect();
+        const railWidth = railOpen ? 196 : 0;
+        const maxInspector = Math.max(280, rect.width - railWidth - 320);
+        const nextWidth = rect.right - moveEvent.clientX;
+        const clamped = Math.min(maxInspector, Math.max(280, nextWidth));
+        setInspectorWidth(Math.round(clamped));
+      };
+
+      const onUp = () => {
+        setDraggingSplit(false);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevSelect;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [railOpen]
+  );
 
   const loadInterfaces = useCallback(async () => {
     try {
@@ -463,6 +542,12 @@ export function App() {
         return;
       }
 
+      if (e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setRailOpen((prev) => !prev);
+        return;
+      }
+
       if (
         (e.key === "j" || e.key === "ArrowDown") &&
         filteredDevices.length > 0
@@ -603,18 +688,25 @@ export function App() {
         onCancelScan={handleCancelScan}
       />
 
-      <main className="mux-grid">
-        <TuiRail
-          devices={devices}
-          filter={filter}
-          onFilterChange={setFilter}
-          sortBy={sortBy}
-          onSortChange={setSortBy}
-          canExport={devices.length > 0 || (inventoryInfo?.record_count ?? 0) > 0}
-          onLoadSaved={() => void handleLoadSaved(false)}
-          onImportJson={(file) => void handleImportJson(file)}
-          onExportJson={() => void handleExportJson()}
-        />
+      <main
+        ref={muxRef}
+        className={`mux-grid ${railOpen ? "" : "rail-hidden"}`}
+        style={{ "--inspector-width": `${inspectorWidth}px` } as CSSProperties}
+      >
+        {railOpen && (
+          <TuiRail
+            devices={devices}
+            filter={filter}
+            onFilterChange={setFilter}
+            sortBy={sortBy}
+            onSortChange={setSortBy}
+            canExport={devices.length > 0 || (inventoryInfo?.record_count ?? 0) > 0}
+            onLoadSaved={() => void handleLoadSaved(false)}
+            onImportJson={(file) => void handleImportJson(file)}
+            onExportJson={() => void handleExportJson()}
+            onHide={() => setRailOpen(false)}
+          />
+        )}
 
         <DeviceTable
           devices={filteredDevices}
@@ -625,6 +717,17 @@ export function App() {
           onSearchChange={setSearch}
           searchInputRef={searchInputRef}
           onLoadSaved={() => void handleLoadSaved(false)}
+          railOpen={railOpen}
+          onToggleRail={() => setRailOpen((prev) => !prev)}
+        />
+
+        <div
+          className={`mux-splitter ${draggingSplit ? "dragging" : ""}`}
+          role="separator"
+          aria-orientation="vertical"
+          title="Drag to resize HOST_MATRIX / NODE_INSPECTOR (double-click to reset)"
+          onPointerDown={handleSplitterPointerDown}
+          onDoubleClick={() => setInspectorWidth(460)}
         />
 
         <DeviceDetailPanel
@@ -644,7 +747,7 @@ export function App() {
           )}
         </div>
         <div className="tui-status-right">
-          J/K NAV · / GREP · 1-6 VIEW · R RELOAD · ESC CLR
+          J/K NAV · / GREP · 1-6 VIEW · B RAIL · R RELOAD · ESC CLR
         </div>
       </footer>
     </div>

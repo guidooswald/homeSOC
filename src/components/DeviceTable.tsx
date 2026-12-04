@@ -20,6 +20,8 @@ interface DeviceTableProps {
   onSearchChange: (value: string) => void;
   searchInputRef: RefObject<HTMLInputElement | null>;
   onLoadSaved: () => void;
+  railOpen: boolean;
+  onToggleRail: () => void;
 }
 
 const TRUST_TOKEN: Record<TrustStatus, string> = {
@@ -38,11 +40,27 @@ export function DeviceTable({
   onSearchChange,
   searchInputRef,
   onLoadSaved,
+  railOpen,
+  onToggleRail,
 }: DeviceTableProps) {
   return (
     <section className="pane">
       <div className="pane-header">
-        <span>┌─[01: HOST_MATRIX]</span>
+        <div className="pane-header-left">
+          <button
+            type="button"
+            className="pane-toggle-btn"
+            onClick={onToggleRail}
+            title={
+              railOpen
+                ? "Hide left filter/command rail (hotkey: b)"
+                : "Show left filter/command rail (hotkey: b)"
+            }
+          >
+            {railOpen ? "[« RAIL]" : "[» RAIL]"}
+          </button>
+          <span>┌─[01: HOST_MATRIX]</span>
+        </div>
         <span className="pane-header-meta">
           MATCH {devices.length}/{totalCount}
         </span>

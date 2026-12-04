@@ -412,9 +412,39 @@ body,
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 196px minmax(0, 1.38fr) minmax(360px, 1fr);
+  grid-template-columns: 196px minmax(300px, 1fr) 5px var(--inspector-width, 460px);
+  background: var(--bg-panel);
+  gap: 0;
+}
+
+.mux-grid.rail-hidden {
+  grid-template-columns: minmax(300px, 1fr) 5px var(--inspector-width, 460px);
+}
+
+.mux-splitter {
+  position: relative;
+  background: var(--bg-panel);
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+}
+
+.mux-splitter::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
   background: var(--border-subtle);
-  gap: 1px;
+  transition: background-color 0.1s, width 0.1s, left 0.1s;
+}
+
+.mux-splitter:hover::before,
+.mux-splitter.dragging::before {
+  left: 1px;
+  width: 3px;
+  background: var(--accent);
 }
 
 .pane {
@@ -440,6 +470,32 @@ body,
   white-space: nowrap;
 }
 
+.pane-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pane-toggle-btn {
+  padding: 0 5px;
+  height: 19px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-root);
+  color: var(--text-secondary);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 17px;
+}
+
+.pane-toggle-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-bright);
+  background: var(--bg-hover);
+}
+
 .pane-header-meta {
   color: var(--text-secondary);
   font-weight: 400;
@@ -448,6 +504,7 @@ body,
 /* Left Command Rail */
 .rail-pane {
   background: var(--bg-root);
+  border-right: 1px solid var(--border-subtle);
 }
 
 .rail-scroll {
@@ -968,9 +1025,20 @@ body,
 }
 
 @media (max-width: 1180px) {
-  .mux-grid {
-    grid-template-columns: 1fr;
+  .mux-grid,
+  .mux-grid.rail-hidden {
+    grid-template-columns: 1fr !important;
     grid-template-rows: auto 1fr 1fr;
+  }
+  .mux-grid.rail-hidden {
+    grid-template-rows: 1fr 1fr;
+  }
+  .mux-splitter {
+    display: none;
+  }
+  .rail-pane {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
   }
   .rail-scroll {
     flex-direction: row;

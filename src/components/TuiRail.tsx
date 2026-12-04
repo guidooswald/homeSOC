@@ -12,6 +12,7 @@ interface TuiRailProps {
   onLoadSaved: () => void;
   onImportJson: (file: File) => void;
   onExportJson: () => void;
+  onHide: () => void;
 }
 
 export function TuiRail({
@@ -24,6 +25,7 @@ export function TuiRail({
   onLoadSaved,
   onImportJson,
   onExportJson,
+  onHide,
 }: TuiRailProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -68,6 +70,14 @@ export function TuiRail({
     <aside className="pane rail-pane">
       <div className="pane-header">
         <span>┌─[00: CMD_RAIL]</span>
+        <button
+          type="button"
+          className="pane-toggle-btn"
+          onClick={onHide}
+          title="Hide command rail (hotkey: b)"
+        >
+          [«]
+        </button>
       </div>
 
       <div className="rail-scroll">
