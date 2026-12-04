@@ -1,5 +1,4 @@
-import { useRef } from "react";
-import { Download, FolderOpen, Search, Upload } from "lucide-react";
+import { RefObject } from "react";
 import { DeviceInfo, TrustStatus } from "../types/network";
 
 export type FilterKey =
@@ -14,156 +13,78 @@ export type SortKey = "ip" | "ports" | "trust" | "vendor";
 
 interface DeviceTableProps {
   devices: DeviceInfo[];
-  canExport: boolean;
+  totalCount: number;
   selectedId: string | null;
   onSelect: (id: string) => void;
   search: string;
   onSearchChange: (value: string) => void;
-  filter: FilterKey;
-  onFilterChange: (filter: FilterKey) => void;
-  sortBy: SortKey;
-  onSortChange: (sort: SortKey) => void;
-  onExportJson: () => void;
-  onImportJson: (file: File) => void;
+  searchInputRef: RefObject<HTMLInputElement | null>;
   onLoadSaved: () => void;
 }
 
-const TRUST_LABEL: Record<TrustStatus, string> = {
-  safe: "Safe",
-  unknown: "Unknown",
-  suspicious: "Suspicious",
-  untrusted: "Untrusted",
+const TRUST_TOKEN: Record<TrustStatus, string> = {
+  safe: "[SAFE]",
+  unknown: "[UNKN]",
+  suspicious: "[SUSP]",
+  untrusted: "[UNTR]",
 };
 
 export function DeviceTable({
   devices,
-  canExport,
+  totalCount,
   selectedId,
   onSelect,
   search,
   onSearchChange,
-  filter,
-  onFilterChange,
-  sortBy,
-  onSortChange,
-  onExportJson,
-  onImportJson,
+  searchInputRef,
   onLoadSaved,
 }: DeviceTableProps) {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   return (
-    <div className="panel">
-      <div className="panel-toolbar">
-        <div className="filter-pills">
-          {(
-            [
-              ["all", "All"],
-              ["unknown", "Unknown"],
-              ["safe", "Safe"],
-              ["flagged", "Flagged"],
-              ["ports", "With Ports"],
-              ["alerts", "Alerts"],
-            ] as [FilterKey, string][]
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={`pill ${filter === key ? "active" : ""}`}
-              onClick={() => onFilterChange(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+    <section className="pane">
+      <div className="pane-header">
+        <span>┌─[01: HOST_MATRIX]</span>
+        <span className="pane-header-meta">
+          MATCH {devices.length}/{totalCount}
+        </span>
+      </div>
 
-        <div className="control-group">
-          <div className="search-box">
-            <Search size={13} />
-            <input
-              className="input search-input"
-              value={search}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Filter IP, MAC, vendor, port..."
-            />
-          </div>
-
-          <select
-            className="select"
-            value={sortBy}
-            onChange={(e) => onSortChange(e.target.value as SortKey)}
-            title="Sort devices"
-          >
-            <option value="ip">Sort: IP</option>
-            <option value="ports">Sort: Open Ports</option>
-            <option value="trust">Sort: Trust</option>
-            <option value="vendor">Sort: Vendor</option>
-          </select>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            style={{ display: "none" }}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) {
-                onImportJson(file);
-              }
-              e.target.value = "";
-            }}
-          />
-
+      <div className="matrix-grep-bar">
+        <span className="grep-prefix">/</span>
+        <input
+          ref={searchInputRef}
+          className="grep-input"
+          value={search}
+          onChange={(e) => onSearchChange(e.target.value)}
+          placeholder="grep ip, mac, vendor, hostname, port..."
+        />
+        {search && (
           <button
-            className="btn"
             type="button"
-            onClick={onLoadSaved}
-            title="Reload last scan and latest saved metadata from local JSON"
+            className="btn btn-sm"
+            onClick={() => onSearchChange("")}
+            title="Clear grep filter"
           >
-            <FolderOpen size={14} />
-            Load Saved
+            [CLR]
           </button>
-
-          <button
-            className="btn"
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            title="Import previously exported trust status, custom names, notes, and scan data from JSON"
-          >
-            <Upload size={14} />
-            Import
-          </button>
-
-          <button
-            className="btn"
-            type="button"
-            onClick={onExportJson}
-            disabled={!canExport}
-            title="Export full inventory (trust, names, notes) and scan data as JSON"
-          >
-            <Download size={14} />
-            Export
-          </button>
-        </div>
+        )}
       </div>
 
       {devices.length === 0 ? (
         <div className="empty-state">
-          <div style={{ fontWeight: 600, color: "var(--text-primary)" }}>
-            No devices to display
+          <div style={{ fontWeight: 700, color: "var(--accent-bright)" }}>
+            -- NO HOSTS MATCHING CURRENT VIEW --
           </div>
-          <div style={{ maxWidth: 360 }}>
-            Click <strong>Scan Network</strong> above to discover active IP
-            addresses, MAC addresses, OUI vendors, open ports, banners, mDNS,
-            UPnP, and NetBIOS details on your LAN, or load previously saved
-            local data.
+          <div style={{ maxWidth: 380 }}>
+            Run <span style={{ color: "var(--accent)" }}>[EXEC_SCAN]</span> to
+            sweep the subnet via ARP/ICMP/mDNS/SSDP/NetBIOS + TCP ports, or
+            reload saved local JSON state.
           </div>
           <button
             className="btn btn-primary"
             type="button"
             onClick={onLoadSaved}
           >
-            <FolderOpen size={14} />
-            Load Saved
+            [R] LOAD_SAVED
           </button>
         </div>
       ) : (
@@ -171,16 +92,18 @@ export function DeviceTable({
           <table className="device-table">
             <thead>
               <tr>
-                <th>Trust</th>
-                <th>Device</th>
-                <th>IP / Latency</th>
-                <th>MAC / Vendor</th>
-                <th>Open Ports</th>
-                <th>Alerts</th>
+                <th></th>
+                <th>TRUST</th>
+                <th>NODE / CLASS</th>
+                <th>IP / RTT / TTL</th>
+                <th>MAC / OUI_VENDOR</th>
+                <th>OPEN_PORTS</th>
+                <th>WARN</th>
               </tr>
             </thead>
             <tbody>
               {devices.map((device) => {
+                const isSelected = selectedId === device.id;
                 const highOrWarn = device.findings.filter(
                   (f) => f.severity === "high" || f.severity === "warning"
                 ).length;
@@ -188,86 +111,84 @@ export function DeviceTable({
                 return (
                   <tr
                     key={device.id}
-                    className={`device-row ${
-                      selectedId === device.id ? "selected" : ""
-                    }`}
+                    className={`device-row ${isSelected ? "selected" : ""}`}
                     onClick={() => onSelect(device.id)}
                   >
+                    <td className="cursor-cell">{isSelected ? ">" : ""}</td>
+
                     <td>
-                      <span className={`badge badge-${device.trust_status}`}>
-                        {TRUST_LABEL[device.trust_status]}
+                      <span className={`trust-token token-${device.trust_status}`}>
+                        {TRUST_TOKEN[device.trust_status]}
                       </span>
                     </td>
 
                     <td>
-                      <div style={{ fontWeight: 600 }}>{device.display_name}</div>
+                      <div style={{ fontWeight: 700 }}>{device.display_name}</div>
                       <div
                         style={{
                           display: "flex",
                           flexWrap: "wrap",
-                          gap: 4,
-                          marginTop: 3,
+                          gap: 3,
+                          marginTop: 2,
                         }}
                       >
                         <span className="tag">{device.device_category}</span>
                         {device.is_gateway && (
-                          <span className="tag tag-accent">Gateway</span>
+                          <span className="tag tag-accent">GW</span>
                         )}
                         {device.is_local_host && (
-                          <span className="tag tag-accent">This PC</span>
+                          <span className="tag tag-accent">LOCAL</span>
                         )}
                         {device.is_randomized_mac && (
-                          <span className="tag tag-warn">Random MAC</span>
+                          <span className="tag tag-warn">LAA</span>
                         )}
-                      </div>
-                    </td>
-
-                    <td className="mono">
-                      <div>{device.ip}</div>
-                      <div className="muted" style={{ fontSize: 11 }}>
-                        {device.latency_ms !== null
-                          ? `${device.latency_ms} ms`
-                          : "ARP/mDNS"}
-                        {device.ttl !== null ? ` · TTL ${device.ttl}` : ""}
                       </div>
                     </td>
 
                     <td>
-                      <div className="mono" style={{ fontSize: 12 }}>
-                        {device.mac ?? "Unknown MAC"}
+                      <div>{device.ip}</div>
+                      <div className="muted" style={{ fontSize: 11 }}>
+                        {device.latency_ms !== null
+                          ? `${device.latency_ms}ms`
+                          : "L2/mDNS"}
+                        {device.ttl !== null ? ` ttl=${device.ttl}` : ""}
+                      </div>
+                    </td>
+
+                    <td>
+                      <div style={{ fontSize: 11.5 }}>
+                        {device.mac ?? "--:--:--:--:--:--"}
                       </div>
                       <div
                         className="muted"
-                        style={{ fontSize: 11.5, maxWidth: 210 }}
+                        style={{ fontSize: 11, maxWidth: 210 }}
                       >
                         {device.vendor ??
                           (device.is_randomized_mac
-                            ? "Locally Administered (LAA)"
-                            : "Unresolved Vendor")}
+                            ? "LAA (Randomized)"
+                            : "Unresolved OUI")}
                       </div>
                     </td>
 
                     <td>
                       {device.open_ports.length === 0 ? (
-                        <span className="muted">—</span>
+                        <span className="muted">--</span>
                       ) : (
                         <div className="port-chips">
-                          {device.open_ports.slice(0, 8).map((p) => (
+                          {device.open_ports.slice(0, 7).map((p) => (
                             <span
                               key={p.port}
                               className={`port-chip ${
                                 p.risk_note ? "port-chip-risk" : ""
                               }`}
-                              title={
-                                p.http_title || p.banner || p.service
-                              }
+                              title={p.http_title || p.banner || p.service}
                             >
-                              {p.port}/{p.service}
+                              {p.port}:{p.service}
                             </span>
                           ))}
-                          {device.open_ports.length > 8 && (
+                          {device.open_ports.length > 7 && (
                             <span className="tag">
-                              +{device.open_ports.length - 8} more
+                              +{device.open_ports.length - 7}
                             </span>
                           )}
                         </div>
@@ -277,13 +198,13 @@ export function DeviceTable({
                     <td>
                       {highOrWarn > 0 ? (
                         <span
-                          className={`badge ${
+                          className={`trust-token ${
                             device.findings.some((f) => f.severity === "high")
-                              ? "badge-untrusted"
-                              : "badge-suspicious"
+                              ? "token-untrusted"
+                              : "token-suspicious"
                           }`}
                         >
-                          {highOrWarn}
+                          !{highOrWarn}
                         </span>
                       ) : (
                         <span className="muted">0</span>
@@ -296,6 +217,6 @@ export function DeviceTable({
           </table>
         </div>
       )}
-    </div>
+    </section>
   );
 }

@@ -1,4 +1,3 @@
-import { AlertTriangle, Cpu, Network, ShieldCheck } from "lucide-react";
 import { DeviceInfo, ScanResult } from "../types/network";
 
 interface SummaryCardsProps {
@@ -26,84 +25,63 @@ export function SummaryCards({ devices, scanResult }: SummaryCardsProps) {
     0
   );
 
+  const safePct = totalDevices > 0 ? (safeCount / totalDevices) * 100 : 0;
+  const unkPct = totalDevices > 0 ? (unknownCount / totalDevices) * 100 : 0;
+  const flagPct = totalDevices > 0 ? (flaggedCount / totalDevices) * 100 : 0;
+
   return (
-    <section className="summary-grid">
-      <div className="summary-card">
-        <div>
-          <div className="summary-label">Active Devices</div>
-          <div className="summary-value">{totalDevices}</div>
-          <div className="summary-sub">
-            {scanResult
-              ? `${scanResult.cidr} in ${(scanResult.duration_ms / 1000).toFixed(1)}s`
-              : "Run a scan to discover LAN hosts"}
-          </div>
-        </div>
-        <div className="summary-icon">
-          <Network size={18} />
-        </div>
+    <div className="telemetry-strip">
+      <div className="telemetry-item">
+        <span className="telemetry-key">HOSTS:</span>
+        <span className="telemetry-val telemetry-val-accent">{totalDevices}</span>
+        {scanResult && (
+          <span className="telemetry-sub">
+            ({scanResult.cidr} {(scanResult.duration_ms / 1000).toFixed(1)}s)
+          </span>
+        )}
       </div>
 
-      <div className="summary-card">
-        <div>
-          <div className="summary-label">Open Ports</div>
-          <div className="summary-value">{totalOpenPorts}</div>
-          <div className="summary-sub">
-            Across {hostsWithPorts} host{hostsWithPorts === 1 ? "" : "s"}
-          </div>
-        </div>
-        <div className="summary-icon">
-          <Cpu size={18} />
-        </div>
+      <div className="telemetry-item">
+        <span className="telemetry-key">PORTS:</span>
+        <span className="telemetry-val">{totalOpenPorts}</span>
+        <span className="telemetry-sub">/{hostsWithPorts}h</span>
       </div>
 
-      <div className="summary-card">
-        <div>
-          <div className="summary-label">Trust Breakdown</div>
-          <div className="summary-value" style={{ color: "var(--safe)" }}>
-            {safeCount}
-            <span className="muted" style={{ fontSize: 13, fontWeight: 500 }}>
-              {" "}
-              safe
-            </span>
-          </div>
-          <div className="summary-sub">
-            {unknownCount} unknown · {flaggedCount} flagged
-          </div>
-        </div>
-        <div className="summary-icon" style={{ color: "var(--safe)" }}>
-          <ShieldCheck size={18} />
-        </div>
-      </div>
-
-      <div className="summary-card">
-        <div>
-          <div className="summary-label">Security Observations</div>
-          <div
-            className="summary-value"
-            style={{
-              color:
-                highFindings > 0
-                  ? "var(--danger)"
-                  : warnFindings > 0
-                    ? "var(--warn)"
-                    : "var(--text-primary)",
-            }}
-          >
-            {highFindings + warnFindings}
-          </div>
-          <div className="summary-sub">
-            {highFindings} high · {warnFindings} warnings
-          </div>
-        </div>
-        <div
-          className="summary-icon"
-          style={{
-            color: highFindings > 0 ? "var(--danger)" : "var(--warn)",
-          }}
+      <div className="telemetry-item">
+        <span className="telemetry-key">TRUST:</span>
+        <span className="telemetry-val telemetry-val-safe">{safeCount}S</span>
+        <span className="telemetry-sub">/</span>
+        <span className="telemetry-val">{unknownCount}U</span>
+        <span className="telemetry-sub">/</span>
+        <span
+          className={`telemetry-val ${
+            flaggedCount > 0 ? "telemetry-val-danger" : ""
+          }`}
         >
-          <AlertTriangle size={18} />
-        </div>
+          {flaggedCount}F
+        </span>
       </div>
-    </section>
+
+      <div className="telemetry-meter" title="Safe / Unknown / Flagged ratio">
+        <div className="meter-safe" style={{ width: `${safePct}%` }} />
+        <div className="meter-unknown" style={{ width: `${unkPct}%` }} />
+        <div className="meter-flagged" style={{ width: `${flagPct}%` }} />
+      </div>
+
+      <div className="telemetry-item">
+        <span className="telemetry-key">ALERTS:</span>
+        <span
+          className={`telemetry-val ${
+            highFindings > 0
+              ? "telemetry-val-danger"
+              : warnFindings > 0
+                ? "telemetry-val-warn"
+                : ""
+          }`}
+        >
+          {highFindings}H/{warnFindings}W
+        </span>
+      </div>
+    </div>
   );
 }

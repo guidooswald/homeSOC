@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   cancelScan,
   getInventoryInfo,
@@ -24,7 +24,7 @@ import {
   TrustStatus,
 } from "./types/network";
 import { HeaderBar, ProfileMode } from "./components/HeaderBar";
-import { SummaryCards } from "./components/SummaryCards";
+import { TuiRail } from "./components/TuiRail";
 import { DeviceTable, FilterKey, SortKey } from "./components/DeviceTable";
 import { DeviceDetailPanel } from "./components/DeviceDetailPanel";
 
@@ -135,6 +135,15 @@ function deviceFromStoredRecord(rec: StoredDeviceRecord): DeviceInfo {
   );
 }
 
+const HOTKEY_FILTERS: Record<string, FilterKey> = {
+  "1": "all",
+  "2": "unknown",
+  "3": "safe",
+  "4": "flagged",
+  "5": "ports",
+  "6": "alerts",
+};
+
 export function App() {
   const runtimeMode = useMemo(() => getRuntimeMode(), []);
   const [interfaces, setInterfaces] = useState<NetworkInterface[]>([]);
@@ -157,6 +166,7 @@ export function App() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<FilterKey>("all");
   const [sortBy, setSortBy] = useState<SortKey>("ip");
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadInterfaces = useCallback(async () => {
     try {
@@ -415,6 +425,70 @@ export function App() {
     [devices, selectedDeviceId]
   );
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditing =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+
+      if (e.key === "Escape") {
+        if (isEditing && target) {
+          target.blur();
+        } else if (search) {
+          setSearch("");
+        }
+        return;
+      }
+
+      if (isEditing) return;
+
+      if (e.key === "/") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      if (HOTKEY_FILTERS[e.key]) {
+        setFilter(HOTKEY_FILTERS[e.key]);
+        return;
+      }
+
+      if (e.key.toLowerCase() === "r") {
+        e.preventDefault();
+        void handleLoadSaved(false);
+        return;
+      }
+
+      if (
+        (e.key === "j" || e.key === "ArrowDown") &&
+        filteredDevices.length > 0
+      ) {
+        e.preventDefault();
+        const idx = filteredDevices.findIndex((d) => d.id === selectedDeviceId);
+        const nextIdx = idx < 0 ? 0 : Math.min(idx + 1, filteredDevices.length - 1);
+        setSelectedDeviceId(filteredDevices[nextIdx].id);
+        return;
+      }
+
+      if (
+        (e.key === "k" || e.key === "ArrowUp") &&
+        filteredDevices.length > 0
+      ) {
+        e.preventDefault();
+        const idx = filteredDevices.findIndex((d) => d.id === selectedDeviceId);
+        const prevIdx = idx <= 0 ? 0 : idx - 1;
+        setSelectedDeviceId(filteredDevices[prevIdx].id);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [filteredDevices, selectedDeviceId, search, handleLoadSaved]);
+
   const handleExportJson = async () => {
     setError(null);
     try {
@@ -505,6 +579,8 @@ export function App() {
     <div className="app-shell">
       <HeaderBar
         runtimeMode={runtimeMode}
+        devices={devices}
+        scanResult={scanResult}
         interfaces={interfaces}
         showVirtual={showVirtual}
         onToggleVirtual={setShowVirtual}
@@ -519,63 +595,58 @@ export function App() {
         scanning={scanning}
         progress={progress}
         error={error}
+        notice={notice}
         onDismissError={() => setError(null)}
+        onDismissNotice={() => setNotice(null)}
         onRefreshInterfaces={loadInterfaces}
         onStartScan={handleStartScan}
         onCancelScan={handleCancelScan}
       />
 
-      <main className="main-content">
-        {notice && (
-          <div className="notice-banner">
-            <span>{notice}</span>
-            <button
-              className="btn btn-sm"
-              type="button"
-              onClick={() => setNotice(null)}
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
+      <main className="mux-grid">
+        <TuiRail
+          devices={devices}
+          filter={filter}
+          onFilterChange={setFilter}
+          sortBy={sortBy}
+          onSortChange={setSortBy}
+          canExport={devices.length > 0 || (inventoryInfo?.record_count ?? 0) > 0}
+          onLoadSaved={() => void handleLoadSaved(false)}
+          onImportJson={(file) => void handleImportJson(file)}
+          onExportJson={() => void handleExportJson()}
+        />
 
-        <SummaryCards devices={devices} scanResult={scanResult} />
+        <DeviceTable
+          devices={filteredDevices}
+          totalCount={devices.length}
+          selectedId={selectedDeviceId}
+          onSelect={setSelectedDeviceId}
+          search={search}
+          onSearchChange={setSearch}
+          searchInputRef={searchInputRef}
+          onLoadSaved={() => void handleLoadSaved(false)}
+        />
 
-        <div className="workspace-split">
-          <DeviceTable
-            devices={filteredDevices}
-            canExport={devices.length > 0 || (inventoryInfo?.record_count ?? 0) > 0}
-            selectedId={selectedDeviceId}
-            onSelect={setSelectedDeviceId}
-            search={search}
-            onSearchChange={setSearch}
-            filter={filter}
-            onFilterChange={setFilter}
-            sortBy={sortBy}
-            onSortChange={setSortBy}
-            onExportJson={() => void handleExportJson()}
-            onImportJson={(file) => void handleImportJson(file)}
-            onLoadSaved={() => void handleLoadSaved(false)}
-          />
-
-          <DeviceDetailPanel
-            device={selectedDevice}
-            onUpdateMeta={handleUpdateMeta}
-          />
-        </div>
-
-        {inventoryInfo && (
-          <div className="storage-strip">
-            <span>
-              Local inventory (outside Git):{" "}
-              <span className="mono">{inventoryInfo.path}</span>
-            </span>
-            <span className="mono">
-              {inventoryInfo.record_count} saved device record(s)
-            </span>
-          </div>
-        )}
+        <DeviceDetailPanel
+          device={selectedDevice}
+          onUpdateMeta={handleUpdateMeta}
+        />
       </main>
+
+      <footer className="tui-status-bar">
+        <div className="tui-status-left">
+          {inventoryInfo ? (
+            <span>
+              STORE: {inventoryInfo.path} [{inventoryInfo.record_count} REC]
+            </span>
+          ) : (
+            <span>STORE: local inventory initializing...</span>
+          )}
+        </div>
+        <div className="tui-status-right">
+          J/K NAV · / GREP · 1-6 VIEW · R RELOAD · ESC CLR
+        </div>
+      </footer>
     </div>
   );
 }
