@@ -9,6 +9,12 @@ const TAURI_DIR = path.join(ROOT, "src-tauri");
 const API_PORT = Number(process.env.HOMESOC_PORT || 1421);
 const HEALTH_URL = `http://127.0.0.1:${API_PORT}/api/health`;
 const UI_URL = "http://127.0.0.1:1420";
+const SERVER_BIN = path.join(
+  TAURI_DIR,
+  "target",
+  "debug",
+  process.platform === "win32" ? "homesoc-server.exe" : "homesoc-server"
+);
 
 function buildEnvWithCargo() {
   const cargoBin = path.join(os.homedir(), ".cargo", "bin");
@@ -26,87 +32,145 @@ function buildEnvWithCargo() {
   };
 }
 
-async function waitForHealth(timeoutMs = 120_000) {
+async function waitForHealth(timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
       const res = await fetch(HEALTH_URL);
       if (res.ok) return true;
     } catch {
-      // Server still compiling/starting
+      // Server still starting
     }
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 250));
   }
   return false;
+}
+
+function buildServer(env) {
+  return new Promise((resolve, reject) => {
+    const buildProc = spawn("cargo", ["build", "--bin", "homesoc-server"], {
+      cwd: TAURI_DIR,
+      env,
+      stdio: "inherit",
+    });
+    buildProc.on("exit", (code, signal) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(
+          new Error(
+            signal
+              ? `cargo build interrupted by ${signal}`
+              : `cargo build failed with exit code ${code ?? 1}`
+          )
+        );
+      }
+    });
+    buildProc.on("error", reject);
+  });
 }
 
 const env = buildEnvWithCargo();
 const children = [];
 let shuttingDown = false;
 
+let pendingExitCode = 0;
+
+function allChildrenExited() {
+  return children.every((c) => !c || c.exitCode !== null || c.signalCode !== null);
+}
+
 function shutdown(exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
-  for (const child of children) {
-    if (child && !child.killed) {
-      try {
-        if (process.platform === "win32" && child.pid) {
-          spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
-        } else {
-          child.kill("SIGTERM");
+  pendingExitCode = exitCode;
+
+  if (allChildrenExited()) {
+    process.exit(pendingExitCode);
+  }
+
+  // Give children ~800ms to exit cleanly from Ctrl+C / SIGTERM before forcing
+  setTimeout(() => {
+    for (const child of children) {
+      if (child && child.exitCode === null && child.signalCode === null && child.pid) {
+        try {
+          if (process.platform === "win32") {
+            spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+          } else {
+            child.kill("SIGKILL");
+          }
+        } catch {
+          // Ignore cleanup errors
         }
-      } catch {
-        // Ignore cleanup errors
       }
     }
-  }
-  setTimeout(() => process.exit(exitCode), 250);
+    setTimeout(() => process.exit(pendingExitCode), 100);
+  }, 800);
 }
 
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 
-console.log("[HomeSOC] Starting local web backend (homesoc-server)...");
-const serverProc = spawn("cargo", ["run", "--bin", "homesoc-server"], {
-  cwd: TAURI_DIR,
-  env,
-  stdio: "inherit",
-});
-children.push(serverProc);
-
-serverProc.on("exit", (code) => {
+console.log("[HomeSOC] Building local web backend (homesoc-server)...");
+try {
+  await buildServer(env);
+} catch (err) {
   if (!shuttingDown) {
-    console.error(`[HomeSOC] Backend exited unexpectedly with code ${code ?? 1}`);
-    shutdown(code ?? 1);
+    console.error(`[HomeSOC] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
   }
-});
-
-const ready = await waitForHealth();
-if (!ready) {
-  console.error("[HomeSOC] Timed out waiting for homesoc-server health check.");
-  shutdown(1);
 }
 
 if (!shuttingDown) {
-  console.log("");
-  console.log("============================================================");
-  console.log(`  HomeSOC Web Mode ready!`);
-  console.log(`  Open in your browser:  ${UI_URL}`);
-  console.log(`  Backend API listening: http://127.0.0.1:${API_PORT}`);
-  console.log("============================================================");
-  console.log("");
-
-  const viteBin = path.join(ROOT, "node_modules", "vite", "bin", "vite.js");
-  const viteProc = spawn(process.execPath, [viteBin], {
-    cwd: ROOT,
+  console.log("[HomeSOC] Starting local web backend...");
+  const serverProc = spawn(SERVER_BIN, [], {
+    cwd: TAURI_DIR,
     env,
     stdio: "inherit",
   });
-  children.push(viteProc);
+  children.push(serverProc);
 
-  viteProc.on("exit", (code) => {
-    if (!shuttingDown) {
-      shutdown(code ?? 0);
+  serverProc.on("exit", (code) => {
+    if (shuttingDown) {
+      if (allChildrenExited()) process.exit(pendingExitCode);
+      return;
     }
+    if (code !== 0) {
+      console.error(`[HomeSOC] Backend exited unexpectedly with code ${code ?? 1}`);
+    }
+    shutdown(code ?? 0);
   });
+
+  const ready = await waitForHealth();
+  if (!ready && !shuttingDown) {
+    console.error("[HomeSOC] Timed out waiting for homesoc-server health check.");
+    shutdown(1);
+  }
+
+  if (!shuttingDown) {
+    console.log("");
+    console.log("============================================================");
+    console.log("  HomeSOC Web Mode ready!");
+    console.log(`  Open in your browser:  ${UI_URL}`);
+    console.log(`  Backend API listening: http://127.0.0.1:${API_PORT}`);
+    console.log("  Press Ctrl+C to stop cleanly.");
+    console.log("============================================================");
+    console.log("");
+
+    const viteBin = path.join(ROOT, "node_modules", "vite", "bin", "vite.js");
+    const viteProc = spawn(process.execPath, [viteBin], {
+      cwd: ROOT,
+      env,
+      stdio: "inherit",
+    });
+    children.push(viteProc);
+
+    viteProc.on("exit", (code) => {
+      if (shuttingDown) {
+        if (allChildrenExited()) process.exit(pendingExitCode);
+        return;
+      }
+      shutdown(code ?? 0);
+    });
+  }
 }

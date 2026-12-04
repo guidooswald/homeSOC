@@ -228,6 +228,10 @@ async fn main() {
     );
 
     axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+            println!("\n[HomeSOC-Server] Shutting down cleanly...");
+        })
         .await
         .expect("HomeSOC web server exited unexpectedly");
 }
