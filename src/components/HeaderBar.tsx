@@ -88,7 +88,7 @@ export function HeaderBar({
       <div className="cli-command-bar">
         <span className="cli-prompt-prefix">$ scan</span>
 
-        <div className="cli-flag-group">
+        <div className="cli-flag-group cli-flag-group-iface">
           <TuiTooltip {...FIELD_EXPLANATIONS.ifaceFlag} underline>
             <span className="cli-flag">--iface</span>
           </TuiTooltip>
@@ -98,13 +98,14 @@ export function HeaderBar({
             onChange={(e) => onSelectIface(e.target.value)}
             disabled={scanning}
           >
-            {visibleInterfaces.map((iface) => (
-              <option key={iface.id} value={iface.id}>
-                {iface.name} ({iface.ip}/{iface.prefix_len})
-                {iface.gateway ? ` gw:${iface.gateway}` : ""}
-                {iface.is_virtual ? " [virt]" : ""}
-              </option>
-            ))}
+            {visibleInterfaces.map((iface) => {
+              const label = `${iface.name} (${iface.ip}/${iface.prefix_len})${iface.gateway ? ` gw:${iface.gateway}` : ""}${iface.is_virtual ? " [virt]" : ""}`;
+              return (
+                <option key={iface.id} value={iface.id}>
+                  {label}
+                </option>
+              );
+            })}
             {visibleInterfaces.length === 0 && (
               <option value="">no physical ipv4 adapters</option>
             )}

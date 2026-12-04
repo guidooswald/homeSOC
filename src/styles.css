@@ -229,18 +229,30 @@ body,
   font-weight: 800;
   letter-spacing: 0.03em;
   user-select: none;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .cli-flag-group {
   display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 4px;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cli-flag-group-iface {
+  flex: 0 1 auto;
 }
 
 .cli-flag {
   color: var(--text-muted);
   font-size: 11.5px;
   user-select: none;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .input,
@@ -256,13 +268,23 @@ body,
   transition: border-color 0.12s;
 }
 
+.select {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 25px;
+}
+
 .input:focus,
 .select:focus {
   border-color: var(--accent);
 }
 
 .select-iface {
+  width: 255px;
+  min-width: 140px;
   max-width: 280px;
+  flex: 0 1 255px;
 }
 
 .input-cidr {
@@ -281,6 +303,8 @@ body,
   color: var(--text-secondary);
   cursor: pointer;
   user-select: none;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .checkbox-label input {
@@ -301,6 +325,8 @@ body,
   gap: 5px;
   cursor: pointer;
   letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background-color 0.1s, border-color 0.1s, color 0.1s;
 }
 
