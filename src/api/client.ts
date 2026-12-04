@@ -1,0 +1,116 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import {
+  DeviceMetaUpdate,
+  NetworkInterface,
+  ScanProgress,
+  ScanRequest,
+  ScanResult,
+} from "../types/network";
+
+export type RuntimeMode = "tauri" | "web";
+
+export function getRuntimeMode(): RuntimeMode {
+  return isTauri() ? "tauri" : "web";
+}
+
+async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+    });
+  } catch {
+    throw new Error(
+      "Local backend not reachable. Start web mode with 'npm run web'."
+    );
+  }
+
+  const text = await response.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!response.ok) {
+    const errMsg =
+      parsed &&
+      typeof parsed === "object" &&
+      "error" in parsed &&
+      typeof (parsed as { error: unknown }).error === "string"
+        ? (parsed as { error: string }).error
+        : `HTTP ${response.status}: ${text || response.statusText}`;
+    throw new Error(errMsg);
+  }
+
+  return parsed as T;
+}
+
+export async function listInterfaces(): Promise<NetworkInterface[]> {
+  if (isTauri()) {
+    return invoke<NetworkInterface[]>("list_interfaces");
+  }
+  return apiRequest<NetworkInterface[]>("/api/interfaces");
+}
+
+export async function startScan(request: ScanRequest): Promise<ScanResult> {
+  if (isTauri()) {
+    return invoke<ScanResult>("start_scan", { request });
+  }
+  return apiRequest<ScanResult>("/api/scan", {
+    method: "POST",
+    body: JSON.stringify(request),
+  });
+}
+
+export async function cancelScan(): Promise<void> {
+  if (isTauri()) {
+    await invoke("cancel_scan");
+    return;
+  }
+  await apiRequest<{ ok: boolean }>("/api/scan/cancel", { method: "POST" });
+}
+
+export async function updateDeviceMeta(update: DeviceMetaUpdate): Promise<void> {
+  if (isTauri()) {
+    await invoke("update_device_meta", { update });
+    return;
+  }
+  await apiRequest<{ ok: boolean }>("/api/device/meta", {
+    method: "POST",
+    body: JSON.stringify(update),
+  });
+}
+
+export async function subscribeScanProgress(
+  onProgress: (progress: ScanProgress) => void
+): Promise<() => void> {
+  if (isTauri()) {
+    return listen<ScanProgress>("scan-progress", (event) => {
+      onProgress(event.payload);
+    });
+  }
+
+  const source = new EventSource("/api/scan/events");
+  const handleProgress = (event: MessageEvent) => {
+    try {
+      const payload = JSON.parse(event.data) as ScanProgress;
+      onProgress(payload);
+    } catch {
+      // Ignore malformed SSE chunks
+    }
+  };
+  source.addEventListener("scan-progress", handleProgress as EventListener);
+  return () => {
+    source.removeEventListener("scan-progress", handleProgress as EventListener);
+    source.close();
+  };
+}

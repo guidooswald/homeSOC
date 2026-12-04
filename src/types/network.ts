@@ -1,0 +1,137 @@
+export type TrustStatus = "unknown" | "safe" | "suspicious" | "untrusted";
+
+export interface NetworkInterface {
+  id: string;
+  name: string;
+  description: string;
+  ip: string;
+  prefix_len: number;
+  cidr: string;
+  mac: string | null;
+  gateway: string | null;
+  dns_servers: string[];
+  is_up: boolean;
+  is_virtual: boolean;
+  is_default_recommended: boolean;
+}
+
+export type ScanProfile =
+  | { mode: "quick" }
+  | { mode: "standard" }
+  | { mode: "custom"; ports: number[] };
+
+export interface ScanRequest {
+  cidr: string;
+  interface_ip: string | null;
+  gateway_ip: string | null;
+  local_mac: string | null;
+  profile: ScanProfile;
+  timeout_ms: number | null;
+}
+
+export interface ScanProgress {
+  stage: string;
+  message: string;
+  percent: number;
+  hosts_found: number;
+  hosts_enriched: number;
+}
+
+export interface TlsCertInfo {
+  subject_cn: string | null;
+  subject_org: string | null;
+  issuer_cn: string | null;
+  sans: string[];
+  not_before: string;
+  not_after: string;
+  is_self_signed: boolean;
+  is_expired: boolean;
+}
+
+export interface PortInfo {
+  port: number;
+  protocol: string;
+  service: string;
+  banner: string | null;
+  http_status: number | null;
+  http_server: string | null;
+  http_title: string | null;
+  tls: TlsCertInfo | null;
+  risk_note: string | null;
+}
+
+export interface MdnsService {
+  service_type: string;
+  instance_name: string;
+  hostname: string | null;
+  port: number;
+  txt: [string, string][];
+}
+
+export interface UpnpInfo {
+  server: string | null;
+  usn: string | null;
+  location: string | null;
+  friendly_name: string | null;
+  manufacturer: string | null;
+  model_name: string | null;
+  model_number: string | null;
+  device_type: string | null;
+  serial_number: string | null;
+  presentation_url: string | null;
+}
+
+export interface NetbiosInfo {
+  computer_name: string | null;
+  workgroup: string | null;
+  names: string[];
+}
+
+export interface SecurityFinding {
+  severity: "info" | "warning" | "high" | string;
+  title: string;
+  detail: string;
+}
+
+export interface DeviceInfo {
+  id: string;
+  ip: string;
+  mac: string | null;
+  vendor: string | null;
+  is_randomized_mac: boolean;
+  is_gateway: boolean;
+  is_local_host: boolean;
+  hostname: string | null;
+  display_name: string;
+  device_category: string;
+  os_hint: string | null;
+  latency_ms: number | null;
+  ttl: number | null;
+  open_ports: PortInfo[];
+  mdns_hostname: string | null;
+  mdns_services: MdnsService[];
+  upnp: UpnpInfo | null;
+  netbios: NetbiosInfo | null;
+  findings: SecurityFinding[];
+  trust_status: TrustStatus;
+  custom_name: string | null;
+  notes: string | null;
+  first_seen: string;
+  last_seen: string;
+  online: boolean;
+}
+
+export interface ScanResult {
+  cidr: string;
+  started_at: string;
+  finished_at: string;
+  duration_ms: number;
+  devices: DeviceInfo[];
+}
+
+export interface DeviceMetaUpdate {
+  device_id: string;
+  trust_status: TrustStatus;
+  custom_name: string | null;
+  notes: string | null;
+}

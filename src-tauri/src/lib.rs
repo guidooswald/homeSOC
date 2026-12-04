@@ -1,0 +1,128 @@
+pub mod models;
+pub mod scanner;
+pub mod store;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use chrono::Utc;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::Mutex;
+
+use crate::models::{
+    DeviceMetaUpdate, NetworkInterface, ScanRequest, ScanResult, StoredDeviceRecord,
+};
+use crate::store::InventoryStore;
+
+pub struct AppState {
+    pub active_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    pub store_lock: Mutex<()>,
+    pub data_dir: PathBuf,
+}
+
+#[tauri::command]
+async fn list_interfaces() -> Result<Vec<NetworkInterface>, String> {
+    tokio::task::spawn_blocking(scanner::interfaces::list_network_interfaces)
+        .await
+        .map_err(|e| format!("Failed to join interface enumeration task: {e}"))?
+}
+
+#[tauri::command]
+async fn start_scan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: ScanRequest,
+) -> Result<ScanResult, String> {
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    {
+        let mut active = state.active_cancel.lock().await;
+        if let Some(prev) = active.take() {
+            prev.store(true, Ordering::Relaxed);
+        }
+        *active = Some(cancel_flag.clone());
+    }
+
+    let _guard = state.store_lock.lock().await;
+    let mut store = InventoryStore::load_from_dir(&state.data_dir)?;
+
+    let app_handle = app.clone();
+    let result = scanner::run_network_scan(request, cancel_flag.clone(), &mut store, move |prog| {
+        let _ = app_handle.emit("scan-progress", &prog);
+    })
+    .await;
+
+    let mut active = state.active_cancel.lock().await;
+    if active.as_ref().is_some_and(|a| Arc::ptr_eq(a, &cancel_flag)) {
+        *active = None;
+    }
+
+    result
+}
+
+#[tauri::command]
+async fn cancel_scan(state: State<'_, AppState>) -> Result<(), String> {
+    let active = state.active_cancel.lock().await;
+    if let Some(flag) = active.as_ref() {
+        flag.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn update_device_meta(
+    state: State<'_, AppState>,
+    update: DeviceMetaUpdate,
+) -> Result<(), String> {
+    let _guard = state.store_lock.lock().await;
+    let mut store = InventoryStore::load_from_dir(&state.data_dir)?;
+    let now = Utc::now().to_rfc3339();
+    store.update_meta(&update, &now)
+}
+
+#[tauri::command]
+async fn get_saved_inventory(state: State<'_, AppState>) -> Result<Vec<StoredDeviceRecord>, String> {
+    let _guard = state.store_lock.lock().await;
+    let store = InventoryStore::load_from_dir(&state.data_dir)?;
+    Ok(store.all_records())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[allow(deprecated)]
+pub fn run() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    tauri::Builder::default()
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| PathBuf::from("."));
+            app.manage(AppState {
+                active_cancel: Mutex::new(None),
+                store_lock: Mutex::new(()),
+                data_dir,
+            });
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_always_on_top(true);
+                let _ = window.set_focus();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    let _ = window.set_always_on_top(false);
+                });
+                println!("[HomeSOC] Native window initialized.");
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_interfaces,
+            start_scan,
+            cancel_scan,
+            update_device_meta,
+            get_saved_inventory,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running HomeSOC Tauri application");
+}

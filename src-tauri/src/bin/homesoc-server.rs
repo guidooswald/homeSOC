@@ -1,0 +1,206 @@
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::Utc;
+use serde_json::json;
+use tokio::sync::{broadcast, Mutex};
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::StreamExt;
+
+use homesoc_lib::models::{
+    DeviceMetaUpdate, NetworkInterface, ScanProgress, ScanRequest, ScanResult, StoredDeviceRecord,
+};
+use homesoc_lib::scanner;
+use homesoc_lib::store::InventoryStore;
+
+struct WebState {
+    active_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    store_lock: Mutex<()>,
+    data_dir: PathBuf,
+    progress_tx: broadcast::Sender<ScanProgress>,
+}
+
+struct ApiError {
+    status: StatusCode,
+    message: String,
+}
+
+impl ApiError {
+    fn bad_request(msg: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            message: msg.into(),
+        }
+    }
+
+    fn internal(msg: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            message: msg.into(),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.status, Json(json!({ "error": self.message }))).into_response()
+    }
+}
+
+fn resolve_data_dir() -> PathBuf {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let trimmed = appdata.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join("com.guidooswald.homesoc");
+        }
+    }
+    PathBuf::from(".homesoc-data")
+}
+
+async fn health_handler() -> Json<serde_json::Value> {
+    Json(json!({ "status": "ok", "mode": "web" }))
+}
+
+async fn list_interfaces_handler() -> Result<Json<Vec<NetworkInterface>>, ApiError> {
+    let list = tokio::task::spawn_blocking(scanner::interfaces::list_network_interfaces)
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to join interface task: {e}")))?
+        .map_err(ApiError::internal)?;
+    Ok(Json(list))
+}
+
+async fn start_scan_handler(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<ScanRequest>,
+) -> Result<Json<ScanResult>, ApiError> {
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    {
+        let mut active = state.active_cancel.lock().await;
+        if let Some(prev) = active.take() {
+            prev.store(true, Ordering::Relaxed);
+        }
+        *active = Some(cancel_flag.clone());
+    }
+
+    let _guard = state.store_lock.lock().await;
+    let mut store =
+        InventoryStore::load_from_dir(&state.data_dir).map_err(ApiError::internal)?;
+
+    let tx = state.progress_tx.clone();
+    let result = scanner::run_network_scan(request, cancel_flag.clone(), &mut store, move |prog| {
+        let _ = tx.send(prog);
+    })
+    .await;
+
+    let mut active = state.active_cancel.lock().await;
+    if active.as_ref().is_some_and(|a| Arc::ptr_eq(a, &cancel_flag)) {
+        *active = None;
+    }
+
+    match result {
+        Ok(res) => Ok(Json(res)),
+        Err(msg) if msg.to_ascii_lowercase().contains("cancelled") => {
+            Err(ApiError::bad_request(msg))
+        }
+        Err(msg) if msg.contains("CIDR") || msg.contains("Subnet") || msg.contains("Prefix") => {
+            Err(ApiError::bad_request(msg))
+        }
+        Err(msg) => Err(ApiError::internal(msg)),
+    }
+}
+
+async fn cancel_scan_handler(State(state): State<Arc<WebState>>) -> Json<serde_json::Value> {
+    let active = state.active_cancel.lock().await;
+    if let Some(flag) = active.as_ref() {
+        flag.store(true, Ordering::Relaxed);
+    }
+    Json(json!({ "ok": true }))
+}
+
+async fn scan_events_handler(
+    State(state): State<Arc<WebState>>,
+) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+    let rx = state.progress_tx.subscribe();
+    let stream = BroadcastStream::new(rx).filter_map(|item| match item {
+        Ok(progress) => serde_json::to_string(&progress)
+            .ok()
+            .map(|data| Ok(Event::default().event("scan-progress").data(data))),
+        Err(_) => None,
+    });
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+async fn update_device_meta_handler(
+    State(state): State<Arc<WebState>>,
+    Json(update): Json<DeviceMetaUpdate>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let _guard = state.store_lock.lock().await;
+    let mut store =
+        InventoryStore::load_from_dir(&state.data_dir).map_err(ApiError::internal)?;
+    let now = Utc::now().to_rfc3339();
+    store
+        .update_meta(&update, &now)
+        .map_err(ApiError::internal)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn get_inventory_handler(
+    State(state): State<Arc<WebState>>,
+) -> Result<Json<Vec<StoredDeviceRecord>>, ApiError> {
+    let _guard = state.store_lock.lock().await;
+    let store = InventoryStore::load_from_dir(&state.data_dir).map_err(ApiError::internal)?;
+    Ok(Json(store.all_records()))
+}
+
+#[allow(deprecated)]
+#[tokio::main]
+async fn main() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    let port: u16 = std::env::var("HOMESOC_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1421);
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let data_dir = resolve_data_dir();
+    let (progress_tx, _) = broadcast::channel::<ScanProgress>(128);
+
+    let state = Arc::new(WebState {
+        active_cancel: Mutex::new(None),
+        store_lock: Mutex::new(()),
+        data_dir: data_dir.clone(),
+        progress_tx,
+    });
+
+    let app = Router::new()
+        .route("/api/health", get(health_handler))
+        .route("/api/interfaces", get(list_interfaces_handler))
+        .route("/api/scan", post(start_scan_handler))
+        .route("/api/scan/cancel", post(cancel_scan_handler))
+        .route("/api/scan/events", get(scan_events_handler))
+        .route("/api/device/meta", post(update_device_meta_handler))
+        .route("/api/inventory", get(get_inventory_handler))
+        .with_state(state);
+
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .unwrap_or_else(|e| panic!("Failed to bind HomeSOC web server on {addr}: {e}"));
+
+    println!(
+        "[HomeSOC-Server] Listening on http://{addr} (data dir: {})",
+        data_dir.display()
+    );
+
+    axum::serve(listener, app)
+        .await
+        .expect("HomeSOC web server exited unexpectedly");
+}

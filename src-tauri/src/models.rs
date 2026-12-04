@@ -1,0 +1,176 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkInterface {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub ip: String,
+    pub prefix_len: u8,
+    pub cidr: String,
+    pub mac: Option<String>,
+    pub gateway: Option<String>,
+    pub dns_servers: Vec<String>,
+    pub is_up: bool,
+    pub is_virtual: bool,
+    pub is_default_recommended: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ScanProfile {
+    Quick,
+    Standard,
+    Custom { ports: Vec<u16> },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanRequest {
+    pub cidr: String,
+    pub interface_ip: Option<String>,
+    pub gateway_ip: Option<String>,
+    pub local_mac: Option<String>,
+    pub profile: ScanProfile,
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanProgress {
+    pub stage: String,
+    pub message: String,
+    pub percent: u8,
+    pub hosts_found: usize,
+    pub hosts_enriched: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TrustStatus {
+    #[default]
+    Unknown,
+    Safe,
+    Suspicious,
+    Untrusted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TlsCertInfo {
+    pub subject_cn: Option<String>,
+    pub subject_org: Option<String>,
+    pub issuer_cn: Option<String>,
+    pub sans: Vec<String>,
+    pub not_before: String,
+    pub not_after: String,
+    pub is_self_signed: bool,
+    pub is_expired: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortInfo {
+    pub port: u16,
+    pub protocol: String,
+    pub service: String,
+    pub banner: Option<String>,
+    pub http_status: Option<u16>,
+    pub http_server: Option<String>,
+    pub http_title: Option<String>,
+    pub tls: Option<TlsCertInfo>,
+    pub risk_note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MdnsService {
+    pub service_type: String,
+    pub instance_name: String,
+    pub hostname: Option<String>,
+    pub port: u16,
+    pub txt: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UpnpInfo {
+    pub server: Option<String>,
+    pub usn: Option<String>,
+    pub location: Option<String>,
+    pub friendly_name: Option<String>,
+    pub manufacturer: Option<String>,
+    pub model_name: Option<String>,
+    pub model_number: Option<String>,
+    pub device_type: Option<String>,
+    pub serial_number: Option<String>,
+    pub presentation_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct NetbiosInfo {
+    pub computer_name: Option<String>,
+    pub workgroup: Option<String>,
+    pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecurityFinding {
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub id: String,
+    pub ip: String,
+    pub mac: Option<String>,
+    pub vendor: Option<String>,
+    pub is_randomized_mac: bool,
+    pub is_gateway: bool,
+    pub is_local_host: bool,
+    pub hostname: Option<String>,
+    pub display_name: String,
+    pub device_category: String,
+    pub os_hint: Option<String>,
+    pub latency_ms: Option<u32>,
+    pub ttl: Option<u8>,
+    pub open_ports: Vec<PortInfo>,
+    pub mdns_hostname: Option<String>,
+    pub mdns_services: Vec<MdnsService>,
+    pub upnp: Option<UpnpInfo>,
+    pub netbios: Option<NetbiosInfo>,
+    pub findings: Vec<SecurityFinding>,
+    pub trust_status: TrustStatus,
+    pub custom_name: Option<String>,
+    pub notes: Option<String>,
+    pub first_seen: String,
+    pub last_seen: String,
+    pub online: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanResult {
+    pub cidr: String,
+    pub started_at: String,
+    pub finished_at: String,
+    pub duration_ms: u64,
+    pub devices: Vec<DeviceInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceMetaUpdate {
+    pub device_id: String,
+    pub trust_status: TrustStatus,
+    pub custom_name: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoredDeviceRecord {
+    pub id: String,
+    pub trust_status: TrustStatus,
+    pub custom_name: Option<String>,
+    pub notes: Option<String>,
+    pub first_seen: String,
+    pub last_seen: String,
+    pub last_ip: Option<String>,
+    pub last_mac: Option<String>,
+    pub last_vendor: Option<String>,
+    pub last_display_name: Option<String>,
+}
