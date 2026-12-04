@@ -33,7 +33,7 @@ import {
 } from "./types/network";
 import { HeaderBar, ProfileMode } from "./components/HeaderBar";
 import { TuiRail } from "./components/TuiRail";
-import { DeviceTable, FilterKey, SortKey } from "./components/DeviceTable";
+import { DeviceTable, FilterKey, SortDir, SortKey } from "./components/DeviceTable";
 import { DeviceDetailPanel } from "./components/DeviceDetailPanel";
 import { TuiTooltip } from "./components/TuiTooltip";
 import { FIELD_EXPLANATIONS } from "./utils/explanations";
@@ -176,7 +176,20 @@ export function App() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<FilterKey>("all");
   const [sortBy, setSortBy] = useState<SortKey>("ip");
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleSortSelect = useCallback(
+    (key: SortKey) => {
+      if (key === sortBy) {
+        setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+      } else {
+        setSortBy(key);
+        setSortDir(key === "ports" ? "desc" : "asc");
+      }
+    },
+    [sortBy]
+  );
 
   const [railOpen, setRailOpen] = useState<boolean>(() => {
     try {
@@ -486,20 +499,31 @@ export function App() {
       safe: 3,
     };
 
+    const dir = sortDir === "asc" ? 1 : -1;
     list.sort((a, b) => {
       if (sortBy === "ports") {
-        return b.open_ports.length - a.open_ports.length || ipToNum(a.ip) - ipToNum(b.ip);
+        return (
+          (a.open_ports.length - b.open_ports.length) * dir ||
+          ipToNum(a.ip) - ipToNum(b.ip)
+        );
       }
       if (sortBy === "trust") {
-        return trustRank[a.trust_status] - trustRank[b.trust_status] || ipToNum(a.ip) - ipToNum(b.ip);
+        return (
+          (trustRank[a.trust_status] - trustRank[b.trust_status]) * dir ||
+          ipToNum(a.ip) - ipToNum(b.ip)
+        );
       }
       if (sortBy === "vendor") {
-        return (a.vendor ?? "zzz").localeCompare(b.vendor ?? "zzz") || ipToNum(a.ip) - ipToNum(b.ip);
+        const av = a.vendor ?? "";
+        const bv = b.vendor ?? "";
+        if (!av && bv) return 1;
+        if (av && !bv) return -1;
+        return av.localeCompare(bv) * dir || ipToNum(a.ip) - ipToNum(b.ip);
       }
-      return ipToNum(a.ip) - ipToNum(b.ip);
+      return (ipToNum(a.ip) - ipToNum(b.ip)) * dir;
     });
     return list;
-  }, [devices, filter, search, sortBy]);
+  }, [devices, filter, search, sortBy, sortDir]);
 
   const selectedDevice = useMemo(
     () => devices.find((d) => d.id === selectedDeviceId) ?? null,
@@ -701,7 +725,8 @@ export function App() {
             filter={filter}
             onFilterChange={setFilter}
             sortBy={sortBy}
-            onSortChange={setSortBy}
+            sortDir={sortDir}
+            onSortChange={handleSortSelect}
             canExport={devices.length > 0 || (inventoryInfo?.record_count ?? 0) > 0}
             onLoadSaved={() => void handleLoadSaved(false)}
             onImportJson={(file) => void handleImportJson(file)}
@@ -721,6 +746,9 @@ export function App() {
           onLoadSaved={() => void handleLoadSaved(false)}
           railOpen={railOpen}
           onToggleRail={() => setRailOpen((prev) => !prev)}
+          sortBy={sortBy}
+          sortDir={sortDir}
+          onSortChange={handleSortSelect}
         />
 
         <div

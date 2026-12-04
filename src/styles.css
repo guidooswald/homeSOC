@@ -695,6 +695,22 @@ body,
   white-space: nowrap;
 }
 
+.th-sort-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.th-sort-btn:hover,
+.th-sort-btn.active {
+  color: var(--accent-bright);
+}
+
 .device-table td {
   padding: 7px 8px;
   border-bottom: 1px solid var(--border-subtle);

@@ -20,6 +20,7 @@ export type FilterKey =
   | "alerts";
 
 export type SortKey = "ip" | "ports" | "trust" | "vendor";
+export type SortDir = "asc" | "desc";
 
 interface DeviceTableProps {
   devices: DeviceInfo[];
@@ -32,6 +33,9 @@ interface DeviceTableProps {
   onLoadSaved: () => void;
   railOpen: boolean;
   onToggleRail: () => void;
+  sortBy: SortKey;
+  sortDir: SortDir;
+  onSortChange: (sort: SortKey) => void;
 }
 
 const TRUST_TOKEN: Record<TrustStatus, string> = {
@@ -52,7 +56,12 @@ export function DeviceTable({
   onLoadSaved,
   railOpen,
   onToggleRail,
+  sortBy,
+  sortDir,
+  onSortChange,
 }: DeviceTableProps) {
+  const sortArrow = (key: SortKey) =>
+    sortBy === key ? (sortDir === "asc" ? " ▲" : " ▼") : "";
   return (
     <section className="pane">
       <div className="pane-header">
@@ -120,7 +129,13 @@ export function DeviceTable({
                 <th></th>
                 <th>
                   <TuiTooltip {...FIELD_EXPLANATIONS.colTrust} underline>
-                    <span>TRUST</span>
+                    <button
+                      type="button"
+                      className={`th-sort-btn ${sortBy === "trust" ? "active" : ""}`}
+                      onClick={() => onSortChange("trust")}
+                    >
+                      TRUST{sortArrow("trust")}
+                    </button>
                   </TuiTooltip>
                 </th>
                 <th>
@@ -130,17 +145,35 @@ export function DeviceTable({
                 </th>
                 <th>
                   <TuiTooltip {...FIELD_EXPLANATIONS.colIp} underline>
-                    <span>IP / RTT / TTL</span>
+                    <button
+                      type="button"
+                      className={`th-sort-btn ${sortBy === "ip" ? "active" : ""}`}
+                      onClick={() => onSortChange("ip")}
+                    >
+                      IP / RTT / TTL{sortArrow("ip")}
+                    </button>
                   </TuiTooltip>
                 </th>
                 <th>
                   <TuiTooltip {...FIELD_EXPLANATIONS.colMac} underline>
-                    <span>MAC / OUI_VENDOR</span>
+                    <button
+                      type="button"
+                      className={`th-sort-btn ${sortBy === "vendor" ? "active" : ""}`}
+                      onClick={() => onSortChange("vendor")}
+                    >
+                      MAC / OUI_VENDOR{sortArrow("vendor")}
+                    </button>
                   </TuiTooltip>
                 </th>
                 <th>
                   <TuiTooltip {...FIELD_EXPLANATIONS.colPorts} underline>
-                    <span>OPEN_PORTS</span>
+                    <button
+                      type="button"
+                      className={`th-sort-btn ${sortBy === "ports" ? "active" : ""}`}
+                      onClick={() => onSortChange("ports")}
+                    >
+                      OPEN_PORTS{sortArrow("ports")}
+                    </button>
                   </TuiTooltip>
                 </th>
                 <th>

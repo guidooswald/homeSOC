@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { DeviceInfo, TrustStatus } from "../types/network";
 import { Explanation, FIELD_EXPLANATIONS, TRUST_EXPLANATIONS } from "../utils/explanations";
-import { FilterKey, SortKey } from "./DeviceTable";
+import { FilterKey, SortDir, SortKey } from "./DeviceTable";
 import { TuiTooltip } from "./TuiTooltip";
 
 interface TuiRailProps {
@@ -9,6 +9,7 @@ interface TuiRailProps {
   filter: FilterKey;
   onFilterChange: (filter: FilterKey) => void;
   sortBy: SortKey;
+  sortDir: SortDir;
   onSortChange: (sort: SortKey) => void;
   canExport: boolean;
   onLoadSaved: () => void;
@@ -22,6 +23,7 @@ export function TuiRail({
   filter,
   onFilterChange,
   sortBy,
+  sortDir,
   onSortChange,
   canExport,
   onLoadSaved,
@@ -114,6 +116,9 @@ export function TuiRail({
                 <span>
                   {sortBy === key ? ">" : " "} {label}
                 </span>
+                {sortBy === key && (
+                  <span className="rail-count">{sortDir === "asc" ? "▲" : "▼"}</span>
+                )}
               </button>
             </TuiTooltip>
           ))}
