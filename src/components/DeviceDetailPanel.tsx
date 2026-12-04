@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { DeviceInfo, TrustStatus } from "../types/network";
+import { DeviceInfo, MdnsService, PortInfo, TrustStatus } from "../types/network";
 import {
   explainCategory,
   explainHttpStatus,
@@ -30,6 +30,72 @@ const TRUST_BTNS: { status: TrustStatus; label: string }[] = [
   { status: "suspicious", label: "[SUSP]" },
   { status: "untrusted", label: "[UNTR]" },
 ];
+
+const HTTP_PORT_SET = new Set([
+  80, 81, 443, 631, 3000, 4000, 4443, 5000, 5001, 5601, 5800, 7443, 8000, 8001,
+  8008, 8080, 8081, 8088, 8096, 8123, 8200, 8443, 8880, 8888, 9000, 9090, 9443,
+  10000, 32400,
+]);
+
+const HTTPS_PORT_SET = new Set([443, 4443, 5001, 5986, 6443, 7443, 8443, 9443]);
+
+function sanitizeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function buildPortHttpUrl(ip: string, p: PortInfo): string | null {
+  const host = ip.trim();
+  if (!host || host === "—") return null;
+
+  const svcLower = p.service.toLowerCase();
+  const looksWeb =
+    p.http_status !== null ||
+    p.tls !== null ||
+    HTTP_PORT_SET.has(p.port) ||
+    svcLower.includes("http") ||
+    svcLower.includes("web") ||
+    svcLower.includes("admin") ||
+    svcLower.includes("plex") ||
+    svcLower.includes("jellyfin") ||
+    svcLower.includes("home assistant") ||
+    svcLower.includes("synology") ||
+    svcLower.includes("ipp");
+
+  if (!looksWeb) return null;
+
+  const isHttps =
+    p.tls !== null ||
+    svcLower.includes("https") ||
+    HTTPS_PORT_SET.has(p.port);
+  const scheme = isHttps ? "https" : "http";
+  const defaultPort = isHttps ? 443 : 80;
+  const portSuffix = p.port === defaultPort ? "" : `:${p.port}`;
+
+  return sanitizeHttpUrl(`${scheme}://${host}${portSuffix}/`);
+}
+
+function buildMdnsHttpUrl(ip: string, svc: MdnsService): string | null {
+  const host = ip.trim();
+  if (!host || host === "—" || svc.port <= 0) return null;
+  const st = svc.service_type.toLowerCase();
+  if (!st.startsWith("_http.") && !st.startsWith("_https.")) {
+    return null;
+  }
+  const isHttps = st.startsWith("_https.");
+  const scheme = isHttps ? "https" : "http";
+  const defaultPort = isHttps ? 443 : 80;
+  const portSuffix = svc.port === defaultPort ? "" : `:${svc.port}`;
+  return sanitizeHttpUrl(`${scheme}://${host}${portSuffix}/`);
+}
 
 export function DeviceDetailPanel({
   device,
@@ -381,6 +447,68 @@ export function DeviceDetailPanel({
                 </span>
               </>
             )}
+            {(() => {
+              const presUrl = sanitizeHttpUrl(device.upnp?.presentation_url);
+              const locUrl = sanitizeHttpUrl(device.upnp?.location);
+              return (
+                <>
+                  {presUrl && (
+                    <>
+                      <TuiTooltip
+                        title="UPNP PRESENTATION URL"
+                        body="Web admin/status page advertised by the device in its UPnP XML descriptor."
+                        underline
+                      >
+                        <span className="kv-key">UPNP_WEB</span>
+                      </TuiTooltip>
+                      <span className="kv-val upnp-link-row">
+                        <span style={{ fontSize: 11 }}>{presUrl}</span>
+                        <TuiTooltip
+                          title="LAUNCH WEB INTERFACE"
+                          body={`Open ${presUrl} in a new browser tab.`}
+                        >
+                          <a
+                            href={presUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-sm btn-link"
+                          >
+                            [OPEN ↗]
+                          </a>
+                        </TuiTooltip>
+                      </span>
+                    </>
+                  )}
+                  {locUrl && locUrl !== presUrl && (
+                    <>
+                      <TuiTooltip
+                        title="UPNP XML DESCRIPTOR"
+                        body="Raw UPnP device descriptor XML endpoint advertised via SSDP LOCATION header."
+                        underline
+                      >
+                        <span className="kv-key">UPNP_XML</span>
+                      </TuiTooltip>
+                      <span className="kv-val upnp-link-row">
+                        <span style={{ fontSize: 11 }}>{locUrl}</span>
+                        <TuiTooltip
+                          title="OPEN UPNP XML"
+                          body={`Open ${locUrl} in a new browser tab.`}
+                        >
+                          <a
+                            href={locUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-sm btn-link"
+                          >
+                            [OPEN ↗]
+                          </a>
+                        </TuiTooltip>
+                      </span>
+                    </>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </div>
 
@@ -392,23 +520,42 @@ export function DeviceDetailPanel({
           {device.open_ports.length === 0 ? (
             <div className="muted">No open ports detected in selected profile.</div>
           ) : (
-            device.open_ports.map((p) => (
-              <div key={p.port} className="port-detail-item">
-                <div className="port-detail-head">
-                  <TuiTooltip {...explainPort(p)}>
-                    <div>
-                      <span className="port-id">
-                        {p.port}/{p.protocol}
-                      </span>{" "}
-                      <span style={{ fontWeight: 700 }}>{p.service}</span>
-                    </div>
-                  </TuiTooltip>
-                  {p.http_status && (
-                    <TuiTooltip {...explainHttpStatus(p.http_status)}>
-                      <span className="tag">HTTP {p.http_status}</span>
+            device.open_ports.map((p) => {
+              const httpUrl = buildPortHttpUrl(device.ip, p);
+              return (
+                <div key={p.port} className="port-detail-item">
+                  <div className="port-detail-head">
+                    <TuiTooltip {...explainPort(p)}>
+                      <div>
+                        <span className="port-id">
+                          {p.port}/{p.protocol}
+                        </span>{" "}
+                        <span style={{ fontWeight: 700 }}>{p.service}</span>
+                      </div>
                     </TuiTooltip>
-                  )}
-                </div>
+                    <div className="port-head-actions">
+                      {p.http_status && (
+                        <TuiTooltip {...explainHttpStatus(p.http_status)}>
+                          <span className="tag">HTTP {p.http_status}</span>
+                        </TuiTooltip>
+                      )}
+                      {httpUrl && (
+                        <TuiTooltip
+                          title="LAUNCH WEB INTERFACE"
+                          body={`Open ${httpUrl} in a new browser tab.`}
+                        >
+                          <a
+                            href={httpUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-sm btn-link"
+                          >
+                            [OPEN ↗]
+                          </a>
+                        </TuiTooltip>
+                      )}
+                    </div>
+                  </div>
 
                 {p.http_title && (
                   <div style={{ marginTop: 4, fontSize: 11.5 }}>
@@ -475,7 +622,8 @@ export function DeviceDetailPanel({
                   <div className="port-risk-line">! {p.risk_note}</div>
                 )}
               </div>
-            ))
+              );
+            })
           )}
         </div>
 
@@ -485,38 +633,58 @@ export function DeviceDetailPanel({
             <div className="section-title">
               -- MDNS_SERVICES ({device.mdns_services.length})
             </div>
-            {device.mdns_services.map((svc, idx) => (
-              <TuiTooltip
-                key={idx}
-                {...explainMdnsService(svc.service_type)}
-                block
-              >
-                <div className="port-detail-item">
-                  <div style={{ fontWeight: 700 }}>
-                    {svc.instance_name || svc.service_type}
-                  </div>
-                  <div className="muted" style={{ fontSize: 11 }}>
-                    {svc.service_type} :{svc.port}
-                  </div>
-                  {svc.txt.length > 0 && (
-                    <div
-                      style={{
-                        marginTop: 4,
-                        display: "flex",
-                        flexWrap: "wrap",
-                        gap: 4,
-                      }}
-                    >
-                      {svc.txt.map(([k, v], tidx) => (
-                        <span key={tidx} className="tag">
-                          {k}={v}
-                        </span>
-                      ))}
+            {device.mdns_services.map((svc, idx) => {
+              const mdnsUrl = buildMdnsHttpUrl(device.ip, svc);
+              return (
+                <TuiTooltip
+                  key={idx}
+                  {...explainMdnsService(svc.service_type)}
+                  block
+                >
+                  <div className="port-detail-item">
+                    <div className="port-detail-head">
+                      <div style={{ fontWeight: 700 }}>
+                        {svc.instance_name || svc.service_type}
+                      </div>
+                      {mdnsUrl && (
+                        <TuiTooltip
+                          title="LAUNCH MDNS WEB SERVICE"
+                          body={`Open ${mdnsUrl} in a new browser tab.`}
+                        >
+                          <a
+                            href={mdnsUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-sm btn-link"
+                          >
+                            [OPEN ↗]
+                          </a>
+                        </TuiTooltip>
+                      )}
                     </div>
-                  )}
-                </div>
-              </TuiTooltip>
-            ))}
+                    <div className="muted" style={{ fontSize: 11 }}>
+                      {svc.service_type} :{svc.port}
+                    </div>
+                    {svc.txt.length > 0 && (
+                      <div
+                        style={{
+                          marginTop: 4,
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: 4,
+                        }}
+                      >
+                        {svc.txt.map(([k, v], tidx) => (
+                          <span key={tidx} className="tag">
+                            {k}={v}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </TuiTooltip>
+              );
+            })}
           </div>
         )}
 

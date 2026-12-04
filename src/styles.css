@@ -371,6 +371,19 @@ body,
   font-size: 11px;
 }
 
+.btn-link {
+  text-decoration: none;
+  color: var(--accent-bright);
+  border-color: rgba(229, 159, 60, 0.55);
+  background: var(--accent-dim);
+}
+
+.btn-link:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #11100e;
+}
+
 /* Segmented Scan Progress & Inline Status Lines */
 .progress-row {
   display: flex;
@@ -942,6 +955,20 @@ body,
 }
 
 .port-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.port-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.upnp-link-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
