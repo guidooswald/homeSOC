@@ -1,4 +1,6 @@
 import { DeviceInfo, ScanResult } from "../types/network";
+import { FIELD_EXPLANATIONS } from "../utils/explanations";
+import { TuiTooltip } from "./TuiTooltip";
 
 interface SummaryCardsProps {
   devices: DeviceInfo[];
@@ -31,57 +33,70 @@ export function SummaryCards({ devices, scanResult }: SummaryCardsProps) {
 
   return (
     <div className="telemetry-strip">
-      <div className="telemetry-item">
-        <span className="telemetry-key">HOSTS:</span>
-        <span className="telemetry-val telemetry-val-accent">{totalDevices}</span>
-        {scanResult && (
-          <span className="telemetry-sub">
-            ({scanResult.cidr} {(scanResult.duration_ms / 1000).toFixed(1)}s)
+      <TuiTooltip {...FIELD_EXPLANATIONS.hostsMetric} underline>
+        <div className="telemetry-item">
+          <span className="telemetry-key">HOSTS:</span>
+          <span className="telemetry-val telemetry-val-accent">{totalDevices}</span>
+          {scanResult && (
+            <span className="telemetry-sub">
+              ({scanResult.cidr} {(scanResult.duration_ms / 1000).toFixed(1)}s)
+            </span>
+          )}
+        </div>
+      </TuiTooltip>
+
+      <TuiTooltip {...FIELD_EXPLANATIONS.portsMetric} underline>
+        <div className="telemetry-item">
+          <span className="telemetry-key">PORTS:</span>
+          <span className="telemetry-val">{totalOpenPorts}</span>
+          <span className="telemetry-sub">/{hostsWithPorts}h</span>
+        </div>
+      </TuiTooltip>
+
+      <TuiTooltip {...FIELD_EXPLANATIONS.trustMetric} underline>
+        <div className="telemetry-item">
+          <span className="telemetry-key">TRUST:</span>
+          <span className="telemetry-val telemetry-val-safe">{safeCount}S</span>
+          <span className="telemetry-sub">/</span>
+          <span className="telemetry-val">{unknownCount}U</span>
+          <span className="telemetry-sub">/</span>
+          <span
+            className={`telemetry-val ${
+              flaggedCount > 0 ? "telemetry-val-danger" : ""
+            }`}
+          >
+            {flaggedCount}F
           </span>
-        )}
-      </div>
+        </div>
+      </TuiTooltip>
 
-      <div className="telemetry-item">
-        <span className="telemetry-key">PORTS:</span>
-        <span className="telemetry-val">{totalOpenPorts}</span>
-        <span className="telemetry-sub">/{hostsWithPorts}h</span>
-      </div>
+      <TuiTooltip
+        title="TRUST PROPORTION BAR"
+        body={`Visual ratio across ${totalDevices} host(s): ${safeCount} Safe (sage), ${unknownCount} Unknown (pewter), ${flaggedCount} Flagged (vermilion).`}
+      >
+        <div className="telemetry-meter">
+          <div className="meter-safe" style={{ width: `${safePct}%` }} />
+          <div className="meter-unknown" style={{ width: `${unkPct}%` }} />
+          <div className="meter-flagged" style={{ width: `${flagPct}%` }} />
+        </div>
+      </TuiTooltip>
 
-      <div className="telemetry-item">
-        <span className="telemetry-key">TRUST:</span>
-        <span className="telemetry-val telemetry-val-safe">{safeCount}S</span>
-        <span className="telemetry-sub">/</span>
-        <span className="telemetry-val">{unknownCount}U</span>
-        <span className="telemetry-sub">/</span>
-        <span
-          className={`telemetry-val ${
-            flaggedCount > 0 ? "telemetry-val-danger" : ""
-          }`}
-        >
-          {flaggedCount}F
-        </span>
-      </div>
-
-      <div className="telemetry-meter" title="Safe / Unknown / Flagged ratio">
-        <div className="meter-safe" style={{ width: `${safePct}%` }} />
-        <div className="meter-unknown" style={{ width: `${unkPct}%` }} />
-        <div className="meter-flagged" style={{ width: `${flagPct}%` }} />
-      </div>
-
-      <div className="telemetry-item">
-        <span className="telemetry-key">ALERTS:</span>
-        <span
-          className={`telemetry-val ${
-            highFindings > 0
-              ? "telemetry-val-danger"
-              : warnFindings > 0
-                ? "telemetry-val-warn"
-                : ""
-          }`}
-        >
-          {highFindings}H/{warnFindings}W
-        </span>
-      </div>
+      <TuiTooltip {...FIELD_EXPLANATIONS.alertsMetric} underline>
+        <div className="telemetry-item">
+          <span className="telemetry-key">ALERTS:</span>
+          <span
+            className={`telemetry-val ${
+              highFindings > 0
+                ? "telemetry-val-danger"
+                : warnFindings > 0
+                  ? "telemetry-val-warn"
+                  : ""
+            }`}
+          >
+            {highFindings}H/{warnFindings}W
+          </span>
+        </div>
+      </TuiTooltip>
     </div>
   );
 }

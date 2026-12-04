@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import { DeviceInfo, TrustStatus } from "../types/network";
+import { Explanation, FIELD_EXPLANATIONS, TRUST_EXPLANATIONS } from "../utils/explanations";
 import { FilterKey, SortKey } from "./DeviceTable";
+import { TuiTooltip } from "./TuiTooltip";
 
 interface TuiRailProps {
   devices: DeviceInfo[];
@@ -43,20 +45,20 @@ export function TuiRail({
     ).length,
   };
 
-  const viewItems: [FilterKey, string, string][] = [
-    ["all", "1", "ALL"],
-    ["unknown", "2", "UNKNOWN"],
-    ["safe", "3", "SAFE"],
-    ["flagged", "4", "FLAGGED"],
-    ["ports", "5", "PORTS>0"],
-    ["alerts", "6", "ALERTS"],
+  const viewItems: [FilterKey, string, string, Explanation][] = [
+    ["all", "1", "ALL", FIELD_EXPLANATIONS.viewAll],
+    ["unknown", "2", "UNKNOWN", FIELD_EXPLANATIONS.viewUnknown],
+    ["safe", "3", "SAFE", FIELD_EXPLANATIONS.viewSafe],
+    ["flagged", "4", "FLAGGED", FIELD_EXPLANATIONS.viewFlagged],
+    ["ports", "5", "PORTS>0", FIELD_EXPLANATIONS.viewPorts],
+    ["alerts", "6", "ALERTS", FIELD_EXPLANATIONS.viewAlerts],
   ];
 
-  const sortItems: [SortKey, string][] = [
-    ["ip", "IP_ADDR"],
-    ["ports", "OPEN_PORTS"],
-    ["trust", "TRUST_LVL"],
-    ["vendor", "VENDOR"],
+  const sortItems: [SortKey, string, Explanation][] = [
+    ["ip", "IP_ADDR", FIELD_EXPLANATIONS.sortIp],
+    ["ports", "OPEN_PORTS", FIELD_EXPLANATIONS.sortPorts],
+    ["trust", "TRUST_LVL", FIELD_EXPLANATIONS.sortTrust],
+    ["vendor", "VENDOR", FIELD_EXPLANATIONS.sortVendor],
   ];
 
   const trustBars: { label: string; status: TrustStatus; color: string }[] = [
@@ -70,47 +72,50 @@ export function TuiRail({
     <aside className="pane rail-pane">
       <div className="pane-header">
         <span>┌─[00: CMD_RAIL]</span>
-        <button
-          type="button"
-          className="pane-toggle-btn"
-          onClick={onHide}
-          title="Hide command rail (hotkey: b)"
-        >
-          [«]
-        </button>
+        <TuiTooltip {...FIELD_EXPLANATIONS.railHide}>
+          <button
+            type="button"
+            className="pane-toggle-btn"
+            onClick={onHide}
+          >
+            [«]
+          </button>
+        </TuiTooltip>
       </div>
 
       <div className="rail-scroll">
         <div className="rail-block">
           <div className="rail-heading">[VIEWS]</div>
-          {viewItems.map(([key, hotkey, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={`rail-item ${filter === key ? "active" : ""}`}
-              onClick={() => onFilterChange(key)}
-            >
-              <span>
-                [{hotkey}] {label}
-              </span>
-              <span className="rail-count">{counts[key]}</span>
-            </button>
+          {viewItems.map(([key, hotkey, label, tip]) => (
+            <TuiTooltip key={key} {...tip} block>
+              <button
+                type="button"
+                className={`rail-item ${filter === key ? "active" : ""}`}
+                onClick={() => onFilterChange(key)}
+              >
+                <span>
+                  [{hotkey}] {label}
+                </span>
+                <span className="rail-count">{counts[key]}</span>
+              </button>
+            </TuiTooltip>
           ))}
         </div>
 
         <div className="rail-block">
           <div className="rail-heading">[SORT_BY]</div>
-          {sortItems.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={`rail-item ${sortBy === key ? "active" : ""}`}
-              onClick={() => onSortChange(key)}
-            >
-              <span>
-                {sortBy === key ? ">" : " "} {label}
-              </span>
-            </button>
+          {sortItems.map(([key, label, tip]) => (
+            <TuiTooltip key={key} {...tip} block>
+              <button
+                type="button"
+                className={`rail-item ${sortBy === key ? "active" : ""}`}
+                onClick={() => onSortChange(key)}
+              >
+                <span>
+                  {sortBy === key ? ">" : " "} {label}
+                </span>
+              </button>
+            </TuiTooltip>
           ))}
         </div>
 
@@ -129,31 +134,30 @@ export function TuiRail({
               e.target.value = "";
             }}
           />
-          <button
-            type="button"
-            className="rail-item"
-            onClick={onLoadSaved}
-            title="Reload last scan and saved metadata from local JSON (hotkey: r)"
-          >
-            <span>[R] LOAD_SAVED</span>
-          </button>
-          <button
-            type="button"
-            className="rail-item"
-            onClick={() => fileInputRef.current?.click()}
-            title="Import trust labels, custom names, notes, and scan JSON"
-          >
-            <span>[+] IMPORT_JSON</span>
-          </button>
-          <button
-            type="button"
-            className="rail-item"
-            disabled={!canExport}
-            onClick={onExportJson}
-            title="Export full inventory and scan data to JSON backup"
-          >
-            <span>[^] EXPORT_JSON</span>
-          </button>
+          <TuiTooltip {...FIELD_EXPLANATIONS.loadSaved} block>
+            <button type="button" className="rail-item" onClick={onLoadSaved}>
+              <span>[R] LOAD_SAVED</span>
+            </button>
+          </TuiTooltip>
+          <TuiTooltip {...FIELD_EXPLANATIONS.importJson} block>
+            <button
+              type="button"
+              className="rail-item"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <span>[+] IMPORT_JSON</span>
+            </button>
+          </TuiTooltip>
+          <TuiTooltip {...FIELD_EXPLANATIONS.exportJson} block>
+            <button
+              type="button"
+              className="rail-item"
+              disabled={!canExport}
+              onClick={onExportJson}
+            >
+              <span>[^] EXPORT_JSON</span>
+            </button>
+          </TuiTooltip>
         </div>
 
         <div className="rail-block">
@@ -162,20 +166,22 @@ export function TuiRail({
             const count = devices.filter((d) => d.trust_status === bar.status).length;
             const pct = total > 0 ? Math.round((count / total) * 100) : 0;
             return (
-              <div key={bar.status} className="rail-dist-row">
-                <div className="rail-dist-label">
-                  <span>{bar.label}</span>
-                  <span>
-                    {count} ({pct}%)
-                  </span>
+              <TuiTooltip key={bar.status} {...TRUST_EXPLANATIONS[bar.status]} block>
+                <div className="rail-dist-row">
+                  <div className="rail-dist-label">
+                    <span>{bar.label}</span>
+                    <span>
+                      {count} ({pct}%)
+                    </span>
+                  </div>
+                  <div className="rail-dist-track">
+                    <div
+                      className="rail-dist-fill"
+                      style={{ width: `${pct}%`, background: bar.color }}
+                    />
+                  </div>
                 </div>
-                <div className="rail-dist-track">
-                  <div
-                    className="rail-dist-fill"
-                    style={{ width: `${pct}%`, background: bar.color }}
-                  />
-                </div>
-              </div>
+              </TuiTooltip>
             );
           })}
         </div>

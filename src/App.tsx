@@ -35,6 +35,8 @@ import { HeaderBar, ProfileMode } from "./components/HeaderBar";
 import { TuiRail } from "./components/TuiRail";
 import { DeviceTable, FilterKey, SortKey } from "./components/DeviceTable";
 import { DeviceDetailPanel } from "./components/DeviceDetailPanel";
+import { TuiTooltip } from "./components/TuiTooltip";
+import { FIELD_EXPLANATIONS } from "./utils/explanations";
 
 function parsePortsInput(text: string): number[] {
   const ports = new Set<number>();
@@ -739,16 +741,20 @@ export function App() {
       <footer className="tui-status-bar">
         <div className="tui-status-left">
           {inventoryInfo ? (
-            <span>
-              STORE: {inventoryInfo.path} [{inventoryInfo.record_count} REC]
-            </span>
+            <TuiTooltip {...FIELD_EXPLANATIONS.localStorePath} underline>
+              <span>
+                STORE: {inventoryInfo.path} [{inventoryInfo.record_count} REC]
+              </span>
+            </TuiTooltip>
           ) : (
             <span>STORE: local inventory initializing...</span>
           )}
         </div>
-        <div className="tui-status-right">
-          J/K NAV · / GREP · 1-6 VIEW · B RAIL · R RELOAD · ESC CLR
-        </div>
+        <TuiTooltip {...FIELD_EXPLANATIONS.hotkeyLegend}>
+          <div className="tui-status-right">
+            J/K NAV · / GREP · 1-6 VIEW · B RAIL · R RELOAD · ESC CLR
+          </div>
+        </TuiTooltip>
       </footer>
     </div>
   );

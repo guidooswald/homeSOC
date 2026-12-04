@@ -1,5 +1,15 @@
 import { RefObject } from "react";
 import { DeviceInfo, TrustStatus } from "../types/network";
+import {
+  explainCategory,
+  explainLatency,
+  explainMac,
+  explainPort,
+  explainTtl,
+  FIELD_EXPLANATIONS,
+  TRUST_EXPLANATIONS,
+} from "../utils/explanations";
+import { TuiTooltip } from "./TuiTooltip";
 
 export type FilterKey =
   | "all"
@@ -47,18 +57,15 @@ export function DeviceTable({
     <section className="pane">
       <div className="pane-header">
         <div className="pane-header-left">
-          <button
-            type="button"
-            className="pane-toggle-btn"
-            onClick={onToggleRail}
-            title={
-              railOpen
-                ? "Hide left filter/command rail (hotkey: b)"
-                : "Show left filter/command rail (hotkey: b)"
-            }
-          >
-            {railOpen ? "[« RAIL]" : "[» RAIL]"}
-          </button>
+          <TuiTooltip {...FIELD_EXPLANATIONS.railHide}>
+            <button
+              type="button"
+              className="pane-toggle-btn"
+              onClick={onToggleRail}
+            >
+              {railOpen ? "[« RAIL]" : "[» RAIL]"}
+            </button>
+          </TuiTooltip>
           <span>┌─[01: HOST_MATRIX]</span>
         </div>
         <span className="pane-header-meta">
@@ -111,12 +118,36 @@ export function DeviceTable({
             <thead>
               <tr>
                 <th></th>
-                <th>TRUST</th>
-                <th>NODE / CLASS</th>
-                <th>IP / RTT / TTL</th>
-                <th>MAC / OUI_VENDOR</th>
-                <th>OPEN_PORTS</th>
-                <th>WARN</th>
+                <th>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.colTrust} underline>
+                    <span>TRUST</span>
+                  </TuiTooltip>
+                </th>
+                <th>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.colNode} underline>
+                    <span>NODE / CLASS</span>
+                  </TuiTooltip>
+                </th>
+                <th>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.colIp} underline>
+                    <span>IP / RTT / TTL</span>
+                  </TuiTooltip>
+                </th>
+                <th>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.colMac} underline>
+                    <span>MAC / OUI_VENDOR</span>
+                  </TuiTooltip>
+                </th>
+                <th>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.colPorts} underline>
+                    <span>OPEN_PORTS</span>
+                  </TuiTooltip>
+                </th>
+                <th>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.colWarn} underline>
+                    <span>WARN</span>
+                  </TuiTooltip>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -135,9 +166,11 @@ export function DeviceTable({
                     <td className="cursor-cell">{isSelected ? ">" : ""}</td>
 
                     <td>
-                      <span className={`trust-token token-${device.trust_status}`}>
-                        {TRUST_TOKEN[device.trust_status]}
-                      </span>
+                      <TuiTooltip {...TRUST_EXPLANATIONS[device.trust_status]}>
+                        <span className={`trust-token token-${device.trust_status}`}>
+                          {TRUST_TOKEN[device.trust_status]}
+                        </span>
+                      </TuiTooltip>
                     </td>
 
                     <td>
@@ -150,15 +183,23 @@ export function DeviceTable({
                           marginTop: 2,
                         }}
                       >
-                        <span className="tag">{device.device_category}</span>
+                        <TuiTooltip {...explainCategory(device.device_category)}>
+                          <span className="tag">{device.device_category}</span>
+                        </TuiTooltip>
                         {device.is_gateway && (
-                          <span className="tag tag-accent">GW</span>
+                          <TuiTooltip {...FIELD_EXPLANATIONS.gwTag}>
+                            <span className="tag tag-accent">GW</span>
+                          </TuiTooltip>
                         )}
                         {device.is_local_host && (
-                          <span className="tag tag-accent">LOCAL</span>
+                          <TuiTooltip {...FIELD_EXPLANATIONS.localTag}>
+                            <span className="tag tag-accent">LOCAL</span>
+                          </TuiTooltip>
                         )}
                         {device.is_randomized_mac && (
-                          <span className="tag tag-warn">LAA</span>
+                          <TuiTooltip {...FIELD_EXPLANATIONS.laaTag}>
+                            <span className="tag tag-warn">LAA</span>
+                          </TuiTooltip>
                         )}
                       </div>
                     </td>
@@ -166,26 +207,46 @@ export function DeviceTable({
                     <td>
                       <div>{device.ip}</div>
                       <div className="muted" style={{ fontSize: 11 }}>
-                        {device.latency_ms !== null
-                          ? `${device.latency_ms}ms`
-                          : "L2/mDNS"}
-                        {device.ttl !== null ? ` ttl=${device.ttl}` : ""}
+                        {device.latency_ms !== null ? (
+                          <TuiTooltip {...explainLatency(device.latency_ms)} underline>
+                            <span>{device.latency_ms}ms</span>
+                          </TuiTooltip>
+                        ) : (
+                          <span>L2/mDNS</span>
+                        )}
+                        {device.ttl !== null && (
+                          <>
+                            {" "}
+                            <TuiTooltip {...explainTtl(device.ttl)} underline>
+                              <span>ttl={device.ttl}</span>
+                            </TuiTooltip>
+                          </>
+                        )}
                       </div>
                     </td>
 
                     <td>
-                      <div style={{ fontSize: 11.5 }}>
-                        {device.mac ?? "--:--:--:--:--:--"}
-                      </div>
-                      <div
-                        className="muted"
-                        style={{ fontSize: 11, maxWidth: 210 }}
+                      <TuiTooltip
+                        {...explainMac(
+                          device.mac,
+                          device.vendor,
+                          device.is_randomized_mac
+                        )}
+                        block
                       >
-                        {device.vendor ??
-                          (device.is_randomized_mac
-                            ? "LAA (Randomized)"
-                            : "Unresolved OUI")}
-                      </div>
+                        <div style={{ fontSize: 11.5 }}>
+                          {device.mac ?? "--:--:--:--:--:--"}
+                        </div>
+                        <div
+                          className="muted"
+                          style={{ fontSize: 11, maxWidth: 210 }}
+                        >
+                          {device.vendor ??
+                            (device.is_randomized_mac
+                              ? "LAA (Randomized)"
+                              : "Unresolved OUI")}
+                        </div>
+                      </TuiTooltip>
                     </td>
 
                     <td>
@@ -194,20 +255,28 @@ export function DeviceTable({
                       ) : (
                         <div className="port-chips">
                           {device.open_ports.slice(0, 7).map((p) => (
-                            <span
-                              key={p.port}
-                              className={`port-chip ${
-                                p.risk_note ? "port-chip-risk" : ""
-                              }`}
-                              title={p.http_title || p.banner || p.service}
-                            >
-                              {p.port}:{p.service}
-                            </span>
+                            <TuiTooltip key={p.port} {...explainPort(p)}>
+                              <span
+                                className={`port-chip ${
+                                  p.risk_note ? "port-chip-risk" : ""
+                                }`}
+                              >
+                                {p.port}:{p.service}
+                              </span>
+                            </TuiTooltip>
                           ))}
                           {device.open_ports.length > 7 && (
-                            <span className="tag">
-                              +{device.open_ports.length - 7}
-                            </span>
+                            <TuiTooltip
+                              title={`+${device.open_ports.length - 7} MORE PORTS`}
+                              body={device.open_ports
+                                .slice(7)
+                                .map((p) => `${p.port}/${p.service}`)
+                                .join(", ")}
+                            >
+                              <span className="tag">
+                                +{device.open_ports.length - 7}
+                              </span>
+                            </TuiTooltip>
                           )}
                         </div>
                       )}
@@ -215,15 +284,25 @@ export function DeviceTable({
 
                     <td>
                       {highOrWarn > 0 ? (
-                        <span
-                          className={`trust-token ${
-                            device.findings.some((f) => f.severity === "high")
-                              ? "token-untrusted"
-                              : "token-suspicious"
-                          }`}
+                        <TuiTooltip
+                          title={`SECURITY OBSERVATIONS (${highOrWarn})`}
+                          body={device.findings
+                            .filter(
+                              (f) => f.severity === "high" || f.severity === "warning"
+                            )
+                            .map((f) => `[${f.severity.toUpperCase()}] ${f.title}`)
+                            .join(" · ")}
                         >
-                          !{highOrWarn}
-                        </span>
+                          <span
+                            className={`trust-token ${
+                              device.findings.some((f) => f.severity === "high")
+                                ? "token-untrusted"
+                                : "token-suspicious"
+                            }`}
+                          >
+                            !{highOrWarn}
+                          </span>
+                        </TuiTooltip>
                       ) : (
                         <span className="muted">0</span>
                       )}

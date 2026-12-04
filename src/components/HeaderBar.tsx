@@ -1,6 +1,8 @@
 import { RuntimeMode } from "../api/client";
 import { DeviceInfo, NetworkInterface, ScanProgress, ScanResult } from "../types/network";
+import { FIELD_EXPLANATIONS } from "../utils/explanations";
 import { SummaryCards } from "./SummaryCards";
+import { TuiTooltip } from "./TuiTooltip";
 
 export type ProfileMode = "quick" | "standard" | "custom";
 
@@ -63,10 +65,18 @@ export function HeaderBar({
     <header className="tui-header">
       <div className="tui-session-bar">
         <div className="tui-brand-group">
-          <span className="tui-session-badge">HOMESOC::0.1</span>
-          <span className="tui-mode-tag">
-            [{runtimeMode === "tauri" ? "NATIVE:WIN11" : "WEB:1420"}]
-          </span>
+          <TuiTooltip {...FIELD_EXPLANATIONS.brandBadge}>
+            <span className="tui-session-badge">HOMESOC::0.1</span>
+          </TuiTooltip>
+          <TuiTooltip
+            {...(runtimeMode === "tauri"
+              ? FIELD_EXPLANATIONS.runtimeNative
+              : FIELD_EXPLANATIONS.runtimeWeb)}
+          >
+            <span className="tui-mode-tag">
+              [{runtimeMode === "tauri" ? "NATIVE:WIN11" : "WEB:1420"}]
+            </span>
+          </TuiTooltip>
           <span className="tui-session-subtitle">
             LAN RECON &amp; TRUST MULTIPLEXER
           </span>
@@ -79,7 +89,9 @@ export function HeaderBar({
         <span className="cli-prompt-prefix">$ scan</span>
 
         <div className="cli-flag-group">
-          <span className="cli-flag">--iface</span>
+          <TuiTooltip {...FIELD_EXPLANATIONS.ifaceFlag} underline>
+            <span className="cli-flag">--iface</span>
+          </TuiTooltip>
           <select
             className="select select-iface"
             value={selectedIfaceId}
@@ -97,29 +109,34 @@ export function HeaderBar({
               <option value="">no physical ipv4 adapters</option>
             )}
           </select>
-          <button
-            className="btn"
-            onClick={onRefreshInterfaces}
-            disabled={scanning}
-            title="Refresh network adapters"
-            type="button"
-          >
-            [↻]
-          </button>
+          <TuiTooltip {...FIELD_EXPLANATIONS.refreshIfaces}>
+            <button
+              className="btn"
+              onClick={onRefreshInterfaces}
+              disabled={scanning}
+              type="button"
+            >
+              [↻]
+            </button>
+          </TuiTooltip>
         </div>
 
-        <label className="checkbox-label" title="Include VPN, WSL, Hyper-V, Bluetooth adapters">
-          <input
-            type="checkbox"
-            checked={showVirtual}
-            onChange={(e) => onToggleVirtual(e.target.checked)}
-            disabled={scanning}
-          />
-          --virt
-        </label>
+        <TuiTooltip {...FIELD_EXPLANATIONS.virtFlag}>
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={showVirtual}
+              onChange={(e) => onToggleVirtual(e.target.checked)}
+              disabled={scanning}
+            />
+            --virt
+          </label>
+        </TuiTooltip>
 
         <div className="cli-flag-group">
-          <span className="cli-flag">--cidr</span>
+          <TuiTooltip {...FIELD_EXPLANATIONS.cidrFlag} underline>
+            <span className="cli-flag">--cidr</span>
+          </TuiTooltip>
           <input
             className="input input-cidr"
             value={cidr}
@@ -130,7 +147,9 @@ export function HeaderBar({
         </div>
 
         <div className="cli-flag-group">
-          <span className="cli-flag">--ports</span>
+          <TuiTooltip {...FIELD_EXPLANATIONS.portsFlag} underline>
+            <span className="cli-flag">--ports</span>
+          </TuiTooltip>
           <select
             className="select"
             value={profileMode}
@@ -153,18 +172,22 @@ export function HeaderBar({
         </div>
 
         {scanning ? (
-          <button className="btn btn-danger" onClick={onCancelScan} type="button">
-            [^C] ABORT_SCAN
-          </button>
+          <TuiTooltip {...FIELD_EXPLANATIONS.abortScan}>
+            <button className="btn btn-danger" onClick={onCancelScan} type="button">
+              [^C] ABORT_SCAN
+            </button>
+          </TuiTooltip>
         ) : (
-          <button
-            className="btn btn-primary"
-            onClick={onStartScan}
-            disabled={!cidr.trim()}
-            type="button"
-          >
-            [EXEC_SCAN]
-          </button>
+          <TuiTooltip {...FIELD_EXPLANATIONS.execScan}>
+            <button
+              className="btn btn-primary"
+              onClick={onStartScan}
+              disabled={!cidr.trim()}
+              type="button"
+            >
+              [EXEC_SCAN]
+            </button>
+          </TuiTooltip>
         )}
       </div>
 

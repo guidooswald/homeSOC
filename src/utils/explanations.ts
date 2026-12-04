@@ -1,0 +1,670 @@
+import { PortInfo, TrustStatus } from "../types/network";
+
+export interface Explanation {
+  title: string;
+  body: string;
+  note?: string;
+}
+
+export const TRUST_EXPLANATIONS: Record<TrustStatus, Explanation> = {
+  safe: {
+    title: "TRUST :: SAFE",
+    body: "Known, authorized device on your home network (e.g. your PC, router, NAS, or verified smart home gear).",
+    note: "Saved in local inventory.json by MAC/ID.",
+  },
+  unknown: {
+    title: "TRUST :: UNKNOWN",
+    body: "Newly discovered or not yet classified by you. Verify its MAC vendor, hostname, and open ports before marking Safe.",
+    note: "Unclassified non-gateway hosts raise an INFO notice.",
+  },
+  suspicious: {
+    title: "TRUST :: SUSPICIOUS",
+    body: "Device shows unexpected ports, unrecognized vendor/name, or odd behavior that needs closer inspection.",
+    note: "Triggers a HIGH operator alert in Security Audit.",
+  },
+  untrusted: {
+    title: "TRUST :: UNTRUSTED",
+    body: "Confirmed unauthorized or unwanted host. Consider blocking its MAC/IP at your router or isolating it on a guest VLAN.",
+    note: "Triggers a HIGH operator alert in Security Audit.",
+  },
+};
+
+const CATEGORY_MAP: Record<string, Explanation> = {
+  "Router / Gateway": {
+    title: "CATEGORY :: ROUTER / GATEWAY",
+    body: "Your default LAN gateway routing traffic between your home subnet and the internet (ISP modem/router).",
+  },
+  "NAS / Storage": {
+    title: "CATEGORY :: NAS / STORAGE",
+    body: "Network-attached storage or file server detected via Synology/QNAP/SMB/NFS/AFP/rsync signals.",
+  },
+  "Smart Home / IoT": {
+    title: "CATEGORY :: SMART HOME / IOT",
+    body: "Connected home automation, lighting, sensor, or energy device (Hue, Netatmo, Espressif, Tuya, HomeKit, MQTT).",
+  },
+  "Windows PC": {
+    title: "CATEGORY :: WINDOWS PC",
+    body: "Windows workstation or server fingerprinted via NetBIOS, MS-RPC (135), RDP (3389), WinRM, WSDAPI, or TTL ~128.",
+  },
+  "Apple Device": {
+    title: "CATEGORY :: APPLE DEVICE",
+    body: "Apple hardware identified by OUI vendor, AirPlay/RAOP/Companion-Link mDNS services, or iDevice port 62078.",
+  },
+  "Media / TV": {
+    title: "CATEGORY :: MEDIA / TV",
+    body: "Smart TV, streamer, speaker, or media server (Google Cast, Sonos, Marantz/Denon, Plex, Jellyfin, UPnP MediaRenderer).",
+  },
+  Printer: {
+    title: "CATEGORY :: PRINTER",
+    body: "Network printer or print server exposing IPP (631), LPD (515), or JetDirect (9100), or advertising _ipp/_printer mDNS.",
+  },
+  "Camera / NVR": {
+    title: "CATEGORY :: CAMERA / NVR",
+    body: "IP camera or video recorder detected via RTSP (554) or known camera vendors (Hikvision, Dahua, Reolink, Axis).",
+  },
+  "Linux / Server": {
+    title: "CATEGORY :: LINUX / SERVER",
+    body: "Unix/Linux host, Raspberry Pi, or container host identified via SSH (22), Docker API, or vendor fingerprint.",
+  },
+  "Network Device": {
+    title: "CATEGORY :: NETWORK DEVICE",
+    body: "Managed switch, Wi-Fi access point, mesh node, or secondary router (ASUS, UniFi, MikroTik, Fritz!Box, Netgear).",
+  },
+  "Mobile / Randomized": {
+    title: "CATEGORY :: MOBILE / RANDOMIZED",
+    body: "Likely a phone, tablet, or laptop using Wi-Fi MAC randomization (Locally Administered Address bit set).",
+  },
+  "Saved Inventory": {
+    title: "CATEGORY :: SAVED INVENTORY",
+    body: "Loaded from your local inventory.json backup rather than an active live scan; run [EXEC_SCAN] to check if online.",
+  },
+  Unknown: {
+    title: "CATEGORY :: UNKNOWN",
+    body: "Host replied on the network (ARP/mDNS/SSDP) but did not expose enough open ports or banners to fingerprint its role.",
+  },
+};
+
+export function explainCategory(category: string): Explanation {
+  return (
+    CATEGORY_MAP[category] ?? {
+      title: `CATEGORY :: ${category.toUpperCase()}`,
+      body: "Automatically inferred device role based on OUI vendor, open ports, ICMP TTL, mDNS, SSDP/UPnP, and NetBIOS signals.",
+    }
+  );
+}
+
+const PORT_DETAILS: Record<number, { summary: string; risk?: string }> = {
+  21: {
+    summary: "FTP (File Transfer Protocol) for uploading/downloading files.",
+    risk: "Unencrypted credentials & file contents can be sniffed on the LAN.",
+  },
+  22: {
+    summary: "SSH (Secure Shell) encrypted remote command-line & SFTP access.",
+  },
+  23: {
+    summary: "Telnet unencrypted text terminal shell.",
+    risk: "Sends passwords and commands in plaintext; disable or replace with SSH.",
+  },
+  25: {
+    summary: "SMTP mail transfer service for sending email.",
+  },
+  53: {
+    summary: "DNS resolver/forwarder translating domain names to IP addresses.",
+  },
+  80: {
+    summary: "Plaintext HTTP web interface, device admin console, or REST API.",
+  },
+  111: {
+    summary: "RPCbind / Portmapper used by NFS and Unix RPC services.",
+  },
+  135: {
+    summary: "Microsoft RPC Endpoint Mapper used by Windows DCOM/WMI management.",
+  },
+  139: {
+    summary: "NetBIOS Session Service for legacy Windows file/printer sharing.",
+  },
+  443: {
+    summary: "HTTPS encrypted web interface or API over TLS.",
+  },
+  445: {
+    summary: "SMB (Server Message Block) file & printer sharing over TCP.",
+    risk: "Common lateral-movement target; restrict shares and keep OS patched.",
+  },
+  515: {
+    summary: "LPD (Line Printer Daemon) legacy network printing spooler.",
+  },
+  548: {
+    summary: "AFP (Apple Filing Protocol) for macOS Time Machine / NAS shares.",
+  },
+  554: {
+    summary: "RTSP (Real Time Streaming Protocol) for IP camera video streams.",
+  },
+  631: {
+    summary: "IPP / CUPS modern network printing and print-server web UI.",
+  },
+  1883: {
+    summary: "Unencrypted MQTT message broker for IoT telemetry and automation.",
+    risk: "Traffic is plaintext; prefer TLS on port 8883 with authentication.",
+  },
+  2049: {
+    summary: "NFS (Network File System) shared storage mount service.",
+  },
+  2375: {
+    summary: "Unencrypted Docker Engine remote control API.",
+    risk: "CRITICAL: Anyone on the LAN who reaches port 2375 can run root containers.",
+  },
+  2376: {
+    summary: "Docker Engine remote API protected with TLS.",
+  },
+  3000: {
+    summary: "Common web app / Grafana / AdGuard / local dev HTTP port.",
+  },
+  3306: {
+    summary: "MySQL / MariaDB relational database server.",
+  },
+  3389: {
+    summary: "Microsoft RDP (Remote Desktop Protocol) graphical remote login.",
+    risk: "Keep NLA enabled, use strong passwords, and never expose to WAN.",
+  },
+  5000: {
+    summary: "UPnP control point, Synology DSM HTTP, or local web service.",
+  },
+  5001: {
+    summary: "HTTPS service (commonly Synology DSM admin UI or IoT control port).",
+  },
+  5353: {
+    summary: "mDNS / Bonjour zero-configuration service discovery.",
+  },
+  5357: {
+    summary: "Windows WSDAPI (Web Services on Devices) for LAN device discovery.",
+  },
+  5432: {
+    summary: "PostgreSQL database server.",
+  },
+  5555: {
+    summary: "Android Debug Bridge (ADB) over TCP/IP.",
+    risk: "Grants shell/app install access without USB; disable unless actively debugging.",
+  },
+  5900: {
+    summary: "VNC (Virtual Network Computing) remote desktop screen sharing.",
+    risk: "Verify password strength & encryption; often lacks strong auth.",
+  },
+  5985: {
+    summary: "WinRM (Windows Remote Management) over HTTP.",
+  },
+  5986: {
+    summary: "WinRM (Windows Remote Management) over HTTPS.",
+  },
+  6379: {
+    summary: "Redis in-memory key/value datastore.",
+    risk: "Often runs without authentication by default; ensure bind/auth is locked down.",
+  },
+  8008: {
+    summary: "HTTP alternate / Google Cast & smart speaker control API.",
+  },
+  8080: {
+    summary: "HTTP alternate web console, proxy, or IoT admin interface.",
+  },
+  8096: {
+    summary: "Jellyfin / Emby media streaming web server.",
+  },
+  8123: {
+    summary: "Home Assistant smart-home automation web dashboard.",
+  },
+  8443: {
+    summary: "HTTPS alternate admin UI (routers, UniFi, Cast, management consoles).",
+  },
+  8883: {
+    summary: "MQTT over TLS encrypted IoT message broker.",
+  },
+  8888: {
+    summary: "Alternate HTTP service (often Amazon/Echo local API or dev server).",
+  },
+  9000: {
+    summary: "Management console (Portainer, SonarQube, PHP-FPM, or NAS admin).",
+  },
+  9090: {
+    summary: "Cockpit Linux admin UI or Prometheus metrics server.",
+  },
+  9100: {
+    summary: "Raw TCP printing (HP JetDirect) — sends raw print jobs directly.",
+  },
+  9443: {
+    summary: "Alternate HTTPS admin interface (e.g. Portainer / appliances).",
+  },
+  27017: {
+    summary: "MongoDB NoSQL database server.",
+    risk: "Verify authentication and IP binding are enabled.",
+  },
+  32400: {
+    summary: "Plex Media Server web interface & streaming API.",
+  },
+  62078: {
+    summary: "Apple iPhone/iPad Wi-Fi sync & lockdownd pairing daemon.",
+  },
+};
+
+export function explainPort(port: PortInfo): Explanation {
+  const known = PORT_DETAILS[port.port];
+  const baseBody = known
+    ? known.summary
+    : `Open TCP port ${port.port} (${port.service}) accepted a TCP 3-way handshake during the scan.`;
+
+  const extraParts: string[] = [];
+  if (port.http_title) extraParts.push(`Page title: "${port.http_title}"`);
+  if (port.http_server) extraParts.push(`Server: ${port.http_server}`);
+  if (port.banner) extraParts.push(`Banner: ${port.banner}`);
+
+  return {
+    title: `PORT ${port.port}/${port.protocol.toUpperCase()} :: ${port.service}`,
+    body: extraParts.length > 0 ? `${baseBody} ${extraParts.join(" · ")}` : baseBody,
+    note: port.risk_note || known?.risk,
+  };
+}
+
+export function explainHttpStatus(status: number): Explanation {
+  if (status >= 200 && status < 300) {
+    return {
+      title: `HTTP ${status} :: SUCCESS`,
+      body: "The web server returned a normal response body. HomeSOC extracted the <title> and Server header if present.",
+    };
+  }
+  if (status >= 300 && status < 400) {
+    return {
+      title: `HTTP ${status} :: REDIRECT`,
+      body: "The device redirects requests (commonly from HTTP port 80 to HTTPS login on port 443/8443).",
+    };
+  }
+  if (status === 401 || status === 403) {
+    return {
+      title: `HTTP ${status} :: AUTH / FORBIDDEN`,
+      body: "Good sign: the web endpoint requires authentication or denies unauthenticated access to '/'.",
+    };
+  }
+  if (status === 404) {
+    return {
+      title: "HTTP 404 :: NOT FOUND",
+      body: "An HTTP server is running on this port, though '/' returned no index page (common on REST APIs).",
+    };
+  }
+  return {
+    title: `HTTP ${status} :: RESPONSE`,
+    body: "HTTP status code returned by GET / probe.",
+  };
+}
+
+export function explainTtl(ttl: number): Explanation {
+  const family =
+    ttl <= 64
+      ? "Initial TTL ~64 (typical for Linux, macOS, iOS, Android, routers, and embedded IoT)."
+      : ttl <= 128
+        ? "Initial TTL ~128 (typical for Microsoft Windows)."
+        : "Initial TTL ~255 (typical for network switches, Cisco/enterprise appliances).";
+  return {
+    title: `ICMP TTL = ${ttl}`,
+    body: `Time-To-Live remaining in the ICMP Echo Reply packet. ${family}`,
+    note: "On a single LAN hop, initial TTL usually equals the observed TTL.",
+  };
+}
+
+export function explainLatency(ms: number): Explanation {
+  const quality =
+    ms <= 5
+      ? "Wired/fast Wi-Fi response (<= 5 ms)."
+      : ms <= 30
+        ? "Normal local Wi-Fi latency."
+        : "Elevated LAN latency (power-saving sleep mode on IoT/phone or weak Wi-Fi signal).";
+  return {
+    title: `RTT LATENCY = ${ms} ms`,
+    body: `Round-trip time measured via Windows ICMP ping (or ARP fallback). ${quality}`,
+  };
+}
+
+export function explainMac(
+  mac: string | null,
+  vendor: string | null,
+  isRandomized: boolean
+): Explanation {
+  if (!mac) {
+    return {
+      title: "MAC ADDRESS :: UNAVAILABLE",
+      body: "Layer-2 hardware address was not returned by Windows SendARP (host may have answered only mDNS/SSDP or resides across a routed segment).",
+    };
+  }
+  if (isRandomized) {
+    return {
+      title: `MAC ${mac} :: LAA / RANDOMIZED`,
+      body: "The 2nd hex digit indicates the Locally Administered Address (LAA) bit is set — typical of iOS/Android/Windows Wi-Fi privacy randomization, VMs, or containers.",
+      note: "Randomized MACs do not match an IEEE hardware vendor and may rotate on reconnect.",
+    };
+  }
+  return {
+    title: `MAC ${mac}`,
+    body: vendor
+      ? `48-bit Ethernet/Wi-Fi hardware address. The first 3 bytes (OUI) are registered to "${vendor}".`
+      : "48-bit hardware address. Its 3-byte OUI prefix was not found in the local IEEE OUI database.",
+  };
+}
+
+export function explainMdnsService(serviceType: string): Explanation {
+  const st = serviceType.toLowerCase();
+  if (st.includes("_airplay") || st.includes("_raop")) {
+    return {
+      title: `MDNS :: ${serviceType}`,
+      body: "Apple AirPlay / Remote Audio Output Protocol — device can receive streamed audio/video from Apple devices.",
+    };
+  }
+  if (st.includes("_googlecast")) {
+    return {
+      title: `MDNS :: ${serviceType}`,
+      body: "Google Cast / Chromecast protocol — smart speaker, Nest display, or Android TV cast receiver.",
+    };
+  }
+  if (st.includes("_hap") || st.includes("_homekit")) {
+    return {
+      title: `MDNS :: ${serviceType}`,
+      body: "Apple HomeKit Accessory Protocol (HAP) — smart-home bridge or accessory.",
+    };
+  }
+  if (st.includes("_ipp") || st.includes("_printer")) {
+    return {
+      title: `MDNS :: ${serviceType}`,
+      body: "Internet Printing Protocol / Bonjour printer advertisement for driverless printing.",
+    };
+  }
+  if (st.includes("_smb")) {
+    return {
+      title: `MDNS :: ${serviceType}`,
+      body: "SMB/CIFS file-sharing service advertised on the local network.",
+    };
+  }
+  if (st.includes("_ssh")) {
+    return {
+      title: `MDNS :: ${serviceType}`,
+      body: "SSH remote shell server advertised via Zeroconf/Bonjour.",
+    };
+  }
+  if (st.includes("_http")) {
+    return {
+      title: `MDNS :: ${serviceType}`,
+      body: "Web interface or local HTTP API advertised via mDNS.",
+    };
+  }
+  if (st.includes("_companion-link")) {
+    return {
+      title: `MDNS :: ${serviceType}`,
+      body: "Apple Continuity / Companion Link used for Handoff, Universal Clipboard, and Apple TV pairing.",
+    };
+  }
+  if (st.includes("_spotify-connect")) {
+    return {
+      title: `MDNS :: ${serviceType}`,
+      body: "Spotify Connect audio playback endpoint on the LAN.",
+    };
+  }
+  if (st.includes("_sonos")) {
+    return {
+      title: `MDNS :: ${serviceType}`,
+      body: "Sonos wireless speaker discovery service.",
+    };
+  }
+  return {
+    title: `MDNS :: ${serviceType}`,
+    body: "Zero-configuration multicast DNS (Bonjour) service broadcast by this device on UDP port 5353.",
+  };
+}
+
+export function explainNetbiosEntry(tag: string): Explanation {
+  const match = tag.match(/<([0-9A-Fa-f]{2})>/);
+  const code = match?.[1]?.toUpperCase();
+  const decoded =
+    code === "00"
+      ? "Workstation / Computer Name or Workgroup (<00>)."
+      : code === "20"
+        ? "File & Print Sharing Server service (<20>)."
+        : code === "1D"
+          ? "Local Master Browser (<1D>)."
+          : code === "1E"
+            ? "Browser Service Elections (<1E>)."
+            : code === "1C"
+              ? "Domain Controller (<1C>)."
+              : code === "03"
+                ? "Messenger Service (<03>)."
+                : `NetBIOS service suffix <${code ?? "??"}>.`;
+  return {
+    title: `NETBIOS :: ${tag}`,
+    body: decoded,
+    note: "Collected directly from UDP port 137 NBSTAT query.",
+  };
+}
+
+export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
+  brandBadge: {
+    title: "HOMESOC :: 0.1",
+    body: "Local Home Network Security Operations Center. Discovers active LAN hosts, fingerprints hardware/services, and tracks device trust.",
+  },
+  runtimeNative: {
+    title: "MODE :: NATIVE WIN11",
+    body: "Running inside the native Windows 11 Tauri desktop window with direct Rust IPC.",
+  },
+  runtimeWeb: {
+    title: "MODE :: LOCAL WEB",
+    body: "Running in your browser proxied to the local Rust HTTP/SSE backend (127.0.0.1:1421). Shares the same local inventory.json.",
+  },
+  ifaceFlag: {
+    title: "--iface ADAPTER",
+    body: "Selects which Windows network adapter originates ARP probes and sets the default subnet CIDR and gateway.",
+  },
+  refreshIfaces: {
+    title: "REFRESH ADAPTERS",
+    body: "Re-queries Windows IP Helper APIs for currently connected IPv4 network adapters and gateways.",
+  },
+  virtFlag: {
+    title: "--virt VIRTUAL ADAPTERS",
+    body: "Show or hide virtual/tunnel adapters (WSL, Hyper-V, OpenVPN, WireGuard, Bluetooth, link-local 169.254.x.x).",
+  },
+  cidrFlag: {
+    title: "--cidr TARGET SUBNET",
+    body: "IPv4 CIDR range to sweep (e.g. 192.168.1.0/24 = 254 hosts). Capped at /22 (1,022 hosts) for fast local safety.",
+  },
+  portsFlag: {
+    title: "--ports SCAN PROFILE",
+    body: "quick(52): top home/IoT/admin ports. std(106): broader service list. custom: comma-separated ports & ranges like 22,80,8000-8010.",
+  },
+  execScan: {
+    title: "EXECUTE NETWORK SCAN",
+    body: "Runs parallel Windows SendARP, mDNS, and SSDP/UPnP discovery, then probes ICMP RTT/TTL, PTR DNS, NetBIOS, TCP ports, HTTP titles, and TLS certs.",
+  },
+  abortScan: {
+    title: "ABORT ACTIVE SCAN",
+    body: "Signals the Rust scanner cancellation token to stop remaining ARP and TCP port probes immediately.",
+  },
+  hostsMetric: {
+    title: "TELEMETRY :: HOSTS",
+    body: "Total active devices discovered in the current scan (or loaded from your last saved local snapshot).",
+  },
+  portsMetric: {
+    title: "TELEMETRY :: PORTS",
+    body: "Total open TCP ports detected across all hosts, plus how many hosts have at least one open port.",
+  },
+  trustMetric: {
+    title: "TELEMETRY :: TRUST RATIO",
+    body: "Breakdown of hosts by your classification: S = Safe, U = Unknown, F = Flagged (Suspicious + Untrusted).",
+  },
+  alertsMetric: {
+    title: "TELEMETRY :: ALERTS",
+    body: "Security findings across the network: H = High severity (Telnet, ADB, unauthenticated Docker/Redis, flagged hosts), W = Warnings (SMB, RDP, FTP, expired TLS).",
+  },
+  railHide: {
+    title: "TOGGLE COMMAND RAIL",
+    body: "Hide or show the left filter/command rail to give more width to the host matrix and inspector. Hotkey: B.",
+  },
+  viewAll: {
+    title: "VIEW :: ALL [1]",
+    body: "Display all discovered or loaded hosts regardless of trust status or open ports.",
+  },
+  viewUnknown: {
+    title: "VIEW :: UNKNOWN [2]",
+    body: "Filter to unclassified devices you haven't reviewed yet — start here after a scan to spot unfamiliar hardware.",
+  },
+  viewSafe: {
+    title: "VIEW :: SAFE [3]",
+    body: "Filter to devices you have explicitly marked as trusted/safe.",
+  },
+  viewFlagged: {
+    title: "VIEW :: FLAGGED [4]",
+    body: "Filter to devices marked Suspicious or Untrusted for follow-up or router blocking.",
+  },
+  viewPorts: {
+    title: "VIEW :: PORTS > 0 [5]",
+    body: "Show only hosts with at least one open TCP port detected.",
+  },
+  viewAlerts: {
+    title: "VIEW :: ALERTS [6]",
+    body: "Show only hosts with High or Warning security observations (exposed risky ports, expired certs, or flagged status).",
+  },
+  sortIp: {
+    title: "SORT :: IP_ADDR",
+    body: "Sort hosts numerically by IPv4 address (e.g. .1, .2, .11, .101).",
+  },
+  sortPorts: {
+    title: "SORT :: OPEN_PORTS",
+    body: "Put hosts with the most exposed TCP ports at the top.",
+  },
+  sortTrust: {
+    title: "SORT :: TRUST_LVL",
+    body: "Sort highest risk first: Untrusted -> Suspicious -> Unknown -> Safe.",
+  },
+  sortVendor: {
+    title: "SORT :: VENDOR",
+    body: "Group devices alphabetically by resolved MAC OUI manufacturer.",
+  },
+  loadSaved: {
+    title: "LOAD SAVED LOCAL DATA [R]",
+    body: "Reloads last_scan.json merged with the latest trust labels, names, and notes from inventory.json (useful to sync between tabs).",
+  },
+  importJson: {
+    title: "IMPORT JSON BACKUP",
+    body: "Imports a previously exported HomeSOC JSON bundle (or raw inventory.json), restoring trust status, custom names, and notes.",
+  },
+  exportJson: {
+    title: "EXPORT JSON BACKUP",
+    body: "Downloads a portable JSON backup containing all saved inventory records (trust, names, notes) plus the current scan data.",
+  },
+  gwTag: {
+    title: "TAG :: GATEWAY (GW)",
+    body: "Default IPv4 gateway for your selected adapter (typically your home router).",
+  },
+  localTag: {
+    title: "TAG :: LOCAL HOST",
+    body: "This Windows 11 PC running HomeSOC.",
+  },
+  laaTag: {
+    title: "TAG :: LAA (RANDOMIZED MAC)",
+    body: "Locally Administered Address bit is set on this MAC — common on iOS/Android/Windows Wi-Fi privacy mode or VMs/containers.",
+  },
+  colTrust: {
+    title: "COLUMN :: TRUST",
+    body: "Your security classification for the device ([SAFE], [UNKN], [SUSP], [UNTR]), saved locally across scans.",
+  },
+  colNode: {
+    title: "COLUMN :: NODE / CLASS",
+    body: "Best resolved name (Custom Alias > UPnP > mDNS > NetBIOS > DNS > Vendor) and inferred device category.",
+  },
+  colIp: {
+    title: "COLUMN :: IP / RTT / TTL",
+    body: "IPv4 address, ICMP round-trip latency (or L2/mDNS discovery), and remaining IP TTL.",
+  },
+  colMac: {
+    title: "COLUMN :: MAC / OUI_VENDOR",
+    body: "48-bit hardware MAC address from SendARP and the manufacturer registered for its 3-byte OUI prefix.",
+  },
+  colPorts: {
+    title: "COLUMN :: OPEN_PORTS",
+    body: "Open TCP ports found in the scan profile. Amber-highlighted ports carry a security risk note.",
+  },
+  colWarn: {
+    title: "COLUMN :: WARN",
+    body: "Count of High and Warning security findings detected on this host.",
+  },
+  aliasField: {
+    title: "OPERATOR ALIAS",
+    body: "Friendly custom name for this device. Auto-saves to local inventory.json when you leave the field and overrides auto-detected names.",
+  },
+  notesField: {
+    title: "OPERATOR NOTES",
+    body: "Free-text notes (room/location, owner, router static lease, why it was flagged). Auto-saves locally on blur.",
+  },
+  commitMeta: {
+    title: "COMMIT METADATA",
+    body: "Explicitly saves custom name, notes, and trust status to your local inventory.json (outside Git).",
+  },
+  osHint: {
+    title: "OS FINGERPRINT HINT",
+    body: "Heuristic OS family inferred from ICMP Echo Reply initial TTL (<=64 Unix/Linux/Apple/IoT, <=128 Windows, <=255 Network Gear).",
+  },
+  firstSeen: {
+    title: "FIRST SEEN",
+    body: "Timestamp when HomeSOC first recorded this MAC/device ID in your local inventory.json.",
+  },
+  lastSeen: {
+    title: "LAST SEEN",
+    body: "Most recent timestamp when this device was observed online by a scan.",
+  },
+  ptrDns: {
+    title: "REVERSE DNS (PTR)",
+    body: "Hostname returned by querying your LAN DNS server (usually your router) for the device's IP address.",
+  },
+  mdnsHost: {
+    title: "MDNS HOSTNAME (.local)",
+    body: "Self-announced Bonjour / Zeroconf hostname broadcast over multicast UDP port 5353.",
+  },
+  netbiosName: {
+    title: "NETBIOS NAME / WORKGROUP",
+    body: "Windows/Samba computer name and workgroup retrieved via UDP port 137 NBSTAT query.",
+  },
+  upnpName: {
+    title: "UPNP FRIENDLY NAME",
+    body: "Human-readable name parsed from the device's SSDP/UPnP XML descriptor fetched over LAN HTTP.",
+  },
+  upnpMfg: {
+    title: "UPNP MANUFACTURER",
+    body: "Hardware manufacturer declared in the device's UPnP XML descriptor.",
+  },
+  upnpModel: {
+    title: "UPNP MODEL",
+    body: "Device model name and model number reported via UPnP XML.",
+  },
+  upnpSerial: {
+    title: "UPNP SERIAL NUMBER",
+    body: "Hardware serial number or UUID exposed by the device's UPnP XML descriptor.",
+  },
+  ssdpServer: {
+    title: "SSDP SERVER HEADER",
+    body: "OS and UPnP stack version string advertised in the SSDP M-SEARCH UDP response.",
+  },
+  tlsCert: {
+    title: "TLS X.509 CERTIFICATE",
+    body: "Leaf certificate presented during the TLS handshake on this HTTPS/TLS port (parsed via rustls + x509-parser).",
+  },
+  tlsSelfSigned: {
+    title: "SELF-SIGNED CERTIFICATE",
+    body: "Certificate Subject equals Issuer (normal for home routers, NAS boxes, and printers using local self-signed HTTPS certs).",
+  },
+  tlsExpired: {
+    title: "EXPIRED CERTIFICATE",
+    body: "Certificate validity window (notAfter) is in the past. Update device firmware or renew its certificate.",
+  },
+  splitter: {
+    title: "RESIZE PANES",
+    body: "Drag left or right to resize HOST_MATRIX and NODE_INSPECTOR. Double-click to reset to 460px.",
+  },
+  localStorePath: {
+    title: "LOCAL JSON PERSISTENCE",
+    body: "Full path to inventory.json on your machine (outside the Git repository). Stores trust status, custom names, notes, and history.",
+  },
+  hotkeyLegend: {
+    title: "TERMINAL KEYBOARD SHORTCUTS",
+    body: "J/K or Arrow keys move selection · / focuses grep search · 1-6 switches view filters · B toggles left rail · R reloads saved JSON · Esc clears.",
+  },
+};
