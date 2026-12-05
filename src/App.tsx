@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import {
+  cancelDeepInvestigation,
   cancelScan,
   getInventoryInfo,
   getLastScan,
@@ -17,15 +18,20 @@ import {
   getTrafficHistory,
   importInventory,
   listInterfaces,
+  startDeepInvestigation,
   startScan,
+  subscribeInvestigationProgress,
   subscribeScanProgress,
   updateDeviceMeta,
 } from "./api/client";
 import {
+  DeepInvestigationProgress,
+  DeepInvestigationResult,
   DeviceInfo,
   HomeSocExportBundle,
   InventoryInfo,
   NetworkInterface,
+  PortInfo,
   ProcessTrafficSnapshot,
   ScanProfile,
   ScanProgress,
@@ -266,6 +272,17 @@ export function App() {
   });
   const [processSnapshot, setProcessSnapshot] = useState<ProcessTrafficSnapshot | null>(null);
   const [processError, setProcessError] = useState<string | null>(null);
+
+  const [investigatingDeviceId, setInvestigatingDeviceId] = useState<string | null>(null);
+  const [investigationProgress, setInvestigationProgress] =
+    useState<DeepInvestigationProgress | null>(null);
+  const [investigationsByDevice, setInvestigationsByDevice] = useState<
+    Record<string, DeepInvestigationResult>
+  >({});
+  const [investigationError, setInvestigationError] = useState<{
+    deviceId: string;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     try {
@@ -520,6 +537,24 @@ export function App() {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    subscribeInvestigationProgress((prog) => {
+      if (active) setInvestigationProgress(prog);
+    }).then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
   const handleSelectIface = (id: string) => {
     setSelectedIfaceId(id);
     const iface = interfaces.find((i) => i.id === id);
@@ -647,6 +682,92 @@ export function App() {
       customCategory,
       target.notes ?? null
     );
+  };
+
+  const handleStartDeepInvestigation = async (device: DeviceInfo) => {
+    if (investigatingDeviceId !== null) return;
+    setInvestigatingDeviceId(device.id);
+    setInvestigationError(null);
+    setInvestigationProgress({
+      device_id: device.id,
+      stage: "port_sweep",
+      message: `Launching 65,535-port deep investigation on ${device.ip}...`,
+      percent: 1,
+      ports_scanned: 0,
+      total_ports: 65535,
+      open_ports_found: 0,
+    });
+
+    try {
+      const result = await startDeepInvestigation({
+        device_id: device.id,
+        ip: device.ip,
+        mac: device.mac,
+        vendor: device.vendor,
+        hostname: device.hostname,
+        display_name: device.display_name,
+        os_hint: device.os_hint,
+        is_gateway: device.is_gateway,
+        is_randomized_mac: device.is_randomized_mac,
+        trust_status: device.trust_status,
+        upnp: device.upnp,
+        netbios: device.netbios,
+        mdns_services: device.mdns_services,
+      });
+
+      setInvestigationsByDevice((prev) => ({
+        ...prev,
+        [device.id]: result,
+      }));
+
+      setDevices((prev) =>
+        prev.map((d) => {
+          if (d.id !== device.id) return d;
+          const mergedPortsMap = new Map<number, PortInfo>();
+          if (result.cancelled) {
+            for (const p of d.open_ports) mergedPortsMap.set(p.port, p);
+          }
+          for (const p of result.open_ports) {
+            mergedPortsMap.set(p.port, p);
+          }
+          const mergedPorts = Array.from(mergedPortsMap.values()).sort(
+            (a, b) => a.port - b.port
+          );
+          return {
+            ...d,
+            vendor: d.vendor || result.mac_lookup?.company || d.vendor,
+            hostname: d.hostname || result.reverse_dns || d.hostname,
+            os_hint: result.os_hint || d.os_hint,
+            latency_ms: result.ping_rtt_ms ?? d.latency_ms,
+            ttl: result.ping_ttl ?? d.ttl,
+            netbios: result.netbios ?? d.netbios,
+            open_ports: mergedPorts,
+            findings:
+              result.findings.length > 0 || !result.cancelled
+                ? result.findings
+                : d.findings,
+          };
+        })
+      );
+    } catch (err) {
+      setInvestigationError({
+        deviceId: device.id,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setInvestigatingDeviceId(null);
+    }
+  };
+
+  const handleCancelDeepInvestigation = async (deviceId: string) => {
+    try {
+      await cancelDeepInvestigation(deviceId);
+    } catch (err) {
+      setInvestigationError({
+        deviceId,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
   };
 
   const filteredDevices = useMemo(() => {
@@ -1038,6 +1159,19 @@ export function App() {
             device={selectedDevice}
             selfIps={selfIps}
             onUpdateMeta={handleUpdateMeta}
+            onUpdateCategory={handleUpdateCategory}
+            investigatingDeviceId={investigatingDeviceId}
+            investigationProgress={investigationProgress}
+            investigationResult={
+              selectedDevice ? investigationsByDevice[selectedDevice.id] ?? null : null
+            }
+            investigationError={
+              selectedDevice && investigationError?.deviceId === selectedDevice.id
+                ? investigationError.message
+                : null
+            }
+            onStartDeepInvestigation={handleStartDeepInvestigation}
+            onCancelDeepInvestigation={handleCancelDeepInvestigation}
           />
         </main>
       )}

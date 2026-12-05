@@ -1,3 +1,4 @@
+pub mod investigator;
 pub mod models;
 pub mod process_traffic;
 pub mod scanner;
@@ -13,8 +14,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 
 use crate::models::{
-    DeviceMetaUpdate, ImportInventoryResult, InventoryInfo, NetworkInterface,
-    ProcessTrafficSnapshot, ScanRequest, ScanResult, StoredDeviceRecord, TrafficSnapshot,
+    DeepInvestigationRequest, DeepInvestigationResult, DeviceMetaUpdate, ImportInventoryResult,
+    InventoryInfo, NetworkInterface, ProcessTrafficSnapshot, ScanRequest, ScanResult,
+    StoredDeviceRecord, TrafficSnapshot,
 };
 use crate::process_traffic::{start_process_traffic_monitor, ProcessTrafficMonitor};
 use crate::store::InventoryStore;
@@ -147,6 +149,23 @@ async fn get_process_traffic(
         .snapshot(window_secs, exclude_local.unwrap_or(false)))
 }
 
+#[tauri::command]
+async fn start_deep_investigation(
+    app: AppHandle,
+    request: DeepInvestigationRequest,
+) -> Result<DeepInvestigationResult, String> {
+    let cancel = investigator::register_investigation_cancel(&request.device_id);
+    investigator::run_deep_investigation(request, cancel, |progress| {
+        let _ = app.emit("investigation-progress", progress);
+    })
+    .await
+}
+
+#[tauri::command]
+async fn cancel_deep_investigation(device_id: String) -> Result<bool, String> {
+    Ok(investigator::cancel_deep_investigation(&device_id))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[allow(deprecated)]
 pub fn run() {
@@ -193,6 +212,8 @@ pub fn run() {
             import_inventory,
             get_traffic_history,
             get_process_traffic,
+            start_deep_investigation,
+            cancel_deep_investigation,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeSOC Tauri application");

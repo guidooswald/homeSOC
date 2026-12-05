@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import { DeviceInfo, MdnsService, PortInfo, TrustStatus } from "../types/network";
+import {
+  DeepInvestigationProgress,
+  DeepInvestigationResult,
+  DeviceInfo,
+  MdnsService,
+  PortInfo,
+  TrustStatus,
+} from "../types/network";
 import {
   explainCategory,
   explainHttpStatus,
@@ -27,6 +34,13 @@ interface DeviceDetailPanelProps {
     customCategory: string | null,
     notes: string | null
   ) => Promise<void>;
+  onUpdateCategory: (deviceId: string, customCategory: string | null) => Promise<void>;
+  investigatingDeviceId: string | null;
+  investigationProgress: DeepInvestigationProgress | null;
+  investigationResult: DeepInvestigationResult | null;
+  investigationError: string | null;
+  onStartDeepInvestigation: (device: DeviceInfo) => Promise<void>;
+  onCancelDeepInvestigation: (deviceId: string) => Promise<void>;
 }
 
 const TRUST_BTNS: { status: TrustStatus; label: string }[] = [
@@ -106,6 +120,13 @@ export function DeviceDetailPanel({
   device,
   selfIps,
   onUpdateMeta,
+  onUpdateCategory,
+  investigatingDeviceId,
+  investigationProgress,
+  investigationResult,
+  investigationError,
+  onStartDeepInvestigation,
+  onCancelDeepInvestigation,
 }: DeviceDetailPanelProps) {
   const [customName, setCustomName] = useState("");
   const [categoryChoice, setCategoryChoice] = useState<string>("__auto__");
@@ -262,12 +283,330 @@ export function DeviceDetailPanel({
               </TuiTooltip>
             </div>
           </div>
-          <TuiTooltip {...TRUST_EXPLANATIONS[device.trust_status]}>
-            <span className={`trust-token token-${device.trust_status}`}>
-              [{device.trust_status.toUpperCase()}]
-            </span>
-          </TuiTooltip>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+            {investigatingDeviceId === device.id ? (
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                onClick={() => void onCancelDeepInvestigation(device.id)}
+                title="Cancel active 65,535-port deep investigation"
+              >
+                [■ ABORT_INVESTIGATE]
+              </button>
+            ) : (
+              <TuiTooltip {...FIELD_EXPLANATIONS.deepInvestigate}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-investigate"
+                  disabled={investigatingDeviceId !== null}
+                  onClick={() => void onStartDeepInvestigation(device)}
+                >
+                  [⚡ DEEP_INVESTIGATE]
+                </button>
+              </TuiTooltip>
+            )}
+            <TuiTooltip {...TRUST_EXPLANATIONS[device.trust_status]}>
+              <span className={`trust-token token-${device.trust_status}`}>
+                [{device.trust_status.toUpperCase()}]
+              </span>
+            </TuiTooltip>
+          </div>
         </div>
+
+        {/* Live Deep Investigation Progress / Error */}
+        {investigatingDeviceId === device.id && investigationProgress && (
+          <div className="investigation-progress-box">
+            <div className="investigation-progress-top">
+              <span className="investigation-stage-tag">
+                {investigationProgress.stage.toUpperCase()}
+              </span>
+              <span>
+                {investigationProgress.ports_scanned.toLocaleString()} /{" "}
+                {investigationProgress.total_ports.toLocaleString()} PORTS ·{" "}
+                {investigationProgress.open_ports_found} OPEN ·{" "}
+                {investigationProgress.percent}%
+              </span>
+            </div>
+            <div className="investigation-bar-track">
+              <div
+                className="investigation-bar-fill"
+                style={{ width: `${Math.min(100, investigationProgress.percent)}%` }}
+              />
+            </div>
+            <div className="muted" style={{ fontSize: 11 }}>
+              {investigationProgress.message}
+            </div>
+          </div>
+        )}
+
+        {investigationError && (
+          <div className="banner-error" style={{ fontSize: 11.5 }}>
+            DEEP_INVESTIGATE ERROR: {investigationError}
+          </div>
+        )}
+
+        {/* Deep Investigation Dossier */}
+        {investigationResult && (
+          <div className="section-card dossier-card">
+            <div className="section-title">
+              <span>-- DEEP_INVESTIGATION_DOSSIER</span>
+              <span className="muted" style={{ fontWeight: 400 }}>
+                {investigationResult.ports_scanned.toLocaleString()} PORTS ·{" "}
+                {investigationResult.open_ports.length} OPEN ·{" "}
+                {(investigationResult.duration_ms / 1000).toFixed(1)}s
+                {investigationResult.cancelled ? " · ABORTED" : ""}
+              </span>
+            </div>
+
+            {investigationResult.hypotheses.length > 0 && (
+              <div style={{ marginBottom: 10 }}>
+                <div className="dossier-subhead">DEVICE_TYPE_HYPOTHESES</div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  {investigationResult.hypotheses.map((hyp, idx) => {
+                    const isCurrentCategory = device.device_category === hyp.category;
+                    return (
+                      <div key={idx} className="hypothesis-row">
+                        <div className="hypothesis-head">
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                            <span className="hypothesis-conf">{hyp.confidence}%</span>
+                            <span style={{ fontWeight: 700, color: "var(--text-primary)" }}>
+                              {hyp.label}
+                            </span>
+                            <span className="tag">{hyp.category}</span>
+                          </div>
+                          {!isCurrentCategory && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => void onUpdateCategory(device.id, hyp.category)}
+                              title={`Set device category to ${hyp.category}`}
+                            >
+                              [APPLY_CAT]
+                            </button>
+                          )}
+                        </div>
+                        {hyp.evidence.length > 0 && (
+                          <div className="hypothesis-evidence">
+                            {hyp.evidence.map((ev, eidx) => (
+                              <span key={eidx} className="tag">
+                                {ev}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {investigationResult.mac_lookup && (
+              <div style={{ marginBottom: 10 }}>
+                <div className="dossier-subhead">ONLINE_MAC_REGISTRY</div>
+                <div className="proto-kv-grid">
+                  {investigationResult.mac_lookup.company && (
+                    <>
+                      <span className="proto-k">COMPANY</span>
+                      <span className="proto-v">{investigationResult.mac_lookup.company}</span>
+                    </>
+                  )}
+                  {investigationResult.mac_lookup.mac_prefix && (
+                    <>
+                      <span className="proto-k">OUI_BLOCK</span>
+                      <span className="proto-v">
+                        {investigationResult.mac_lookup.mac_prefix} (
+                        {investigationResult.mac_lookup.block_type ?? "IEEE"}
+                        {investigationResult.mac_lookup.is_rand ? ", RANDOMIZED" : ""}
+                        {investigationResult.mac_lookup.is_private ? ", PRIVATE" : ""})
+                      </span>
+                    </>
+                  )}
+                  {investigationResult.mac_lookup.country && (
+                    <>
+                      <span className="proto-k">COUNTRY</span>
+                      <span className="proto-v">{investigationResult.mac_lookup.country}</span>
+                    </>
+                  )}
+                  {investigationResult.mac_lookup.address && (
+                    <>
+                      <span className="proto-k">ADDRESS</span>
+                      <span className="proto-v">{investigationResult.mac_lookup.address}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {(investigationResult.snmp ||
+              investigationResult.ws_discovery ||
+              investigationResult.smb) && (
+              <div style={{ marginBottom: 10 }}>
+                <div className="dossier-subhead">LAN_PROTOCOL_FINGERPRINTS</div>
+                <div className="proto-kv-grid">
+                  {investigationResult.snmp?.sys_descr && (
+                    <>
+                      <span className="proto-k">SNMP_DESCR</span>
+                      <span className="proto-v">{investigationResult.snmp.sys_descr}</span>
+                    </>
+                  )}
+                  {investigationResult.snmp?.sys_name && (
+                    <>
+                      <span className="proto-k">SNMP_NAME</span>
+                      <span className="proto-v">
+                        {investigationResult.snmp.sys_name}
+                        {investigationResult.snmp.sys_object_id
+                          ? ` (${investigationResult.snmp.sys_object_id})`
+                          : ""}
+                      </span>
+                    </>
+                  )}
+                  {investigationResult.snmp?.sys_location && (
+                    <>
+                      <span className="proto-k">SNMP_LOC</span>
+                      <span className="proto-v">{investigationResult.snmp.sys_location}</span>
+                    </>
+                  )}
+                  {investigationResult.ws_discovery && (
+                    <>
+                      <span className="proto-k">WS_DISCOVERY</span>
+                      <span className="proto-v">
+                        {investigationResult.ws_discovery.types.join(", ") || "Responded"}
+                        {investigationResult.ws_discovery.xaddrs.length > 0
+                          ? ` · ${investigationResult.ws_discovery.xaddrs.join(", ")}`
+                          : ""}
+                      </span>
+                    </>
+                  )}
+                  {investigationResult.ws_discovery &&
+                    investigationResult.ws_discovery.scopes.length > 0 && (
+                      <>
+                        <span className="proto-k">WSD_SCOPES</span>
+                        <span className="proto-v">
+                          {investigationResult.ws_discovery.scopes.join(" · ")}
+                        </span>
+                      </>
+                    )}
+                  {investigationResult.smb && (
+                    <>
+                      <span className="proto-k">SMB2_NEG</span>
+                      <span className="proto-v">
+                        {investigationResult.smb.dialect} · signing{" "}
+                        {investigationResult.smb.signing_required
+                          ? "REQUIRED"
+                          : investigationResult.smb.signing_enabled
+                          ? "enabled"
+                          : "disabled"}
+                        {investigationResult.smb.os_guess
+                          ? ` · ${investigationResult.smb.os_guess}`
+                          : ""}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {investigationResult.http_fingerprints.length > 0 && (
+              <div style={{ marginBottom: 10 }}>
+                <div className="dossier-subhead">HTTP_DEEP_FINGERPRINTS</div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  {investigationResult.http_fingerprints.map((fp) => (
+                    <div key={fp.port} className="port-item">
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                        <span style={{ fontWeight: 700, color: "var(--accent-bright)" }}>
+                          {fp.scheme.toUpperCase()} :{fp.port}
+                          {fp.status ? ` [${fp.status}]` : ""}
+                        </span>
+                        {fp.favicon_mmh3 !== null && (
+                          <span className="tag" title={fp.favicon_sha256 ?? undefined}>
+                            FAVICON MMH3: {fp.favicon_mmh3}
+                          </span>
+                        )}
+                      </div>
+                      <div className="proto-kv-grid" style={{ marginTop: 4 }}>
+                        {fp.server && (
+                          <>
+                            <span className="proto-k">SERVER</span>
+                            <span className="proto-v">{fp.server}</span>
+                          </>
+                        )}
+                        {fp.powered_by && (
+                          <>
+                            <span className="proto-k">POWERED_BY</span>
+                            <span className="proto-v">{fp.powered_by}</span>
+                          </>
+                        )}
+                        {fp.www_authenticate && (
+                          <>
+                            <span className="proto-k">AUTH</span>
+                            <span className="proto-v">{fp.www_authenticate}</span>
+                          </>
+                        )}
+                        {fp.generator && (
+                          <>
+                            <span className="proto-k">GENERATOR</span>
+                            <span className="proto-v">{fp.generator}</span>
+                          </>
+                        )}
+                        {fp.cookie_names.length > 0 && (
+                          <>
+                            <span className="proto-k">COOKIES</span>
+                            <span className="proto-v">{fp.cookie_names.join(", ")}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {investigationResult.web_intel.length > 0 && (
+              <div style={{ marginBottom: 8 }}>
+                <div className="dossier-subhead">INTERNET_INTELLIGENCE</div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  {investigationResult.web_intel.map((item, idx) => {
+                    const safeUrl = sanitizeHttpUrl(item.url);
+                    return (
+                      <div key={idx} className="intel-item">
+                        <div className="intel-head">
+                          <span className="tag">{item.source}</span>
+                          <span style={{ fontWeight: 700, color: "var(--text-primary)" }}>
+                            {item.title}
+                          </span>
+                          {safeUrl && (
+                            <a
+                              href={safeUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn btn-sm btn-link"
+                            >
+                              [SOURCE ↗]
+                            </a>
+                          )}
+                        </div>
+                        {item.snippet && (
+                          <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>
+                            {item.snippet}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {investigationResult.probe_notes.length > 0 && (
+              <div className="muted" style={{ fontSize: 10.5, marginTop: 4 }}>
+                {investigationResult.probe_notes.map((n, idx) => (
+                  <div key={idx}>// {n}</div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Trust & Operator Metadata */}
         <div className="section-card">

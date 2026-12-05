@@ -1708,6 +1708,133 @@ body,
   color: var(--text-secondary);
 }
 
+/* Deep Investigation Dossier */
+.btn-investigate {
+  border-color: var(--accent);
+  color: var(--accent-bright);
+  background: rgba(229, 159, 60, 0.1);
+}
+
+.btn-investigate:hover:not(:disabled) {
+  background: rgba(229, 159, 60, 0.22);
+  border-color: var(--accent-bright);
+}
+
+.investigation-progress-box {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--accent);
+  background: rgba(229, 159, 60, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.investigation-progress-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.investigation-stage-tag {
+  padding: 1px 6px;
+  border: 1px solid var(--accent);
+  color: var(--accent-bright);
+  font-weight: 700;
+  font-size: 10px;
+}
+
+.investigation-bar-track {
+  width: 100%;
+  height: 6px;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+}
+
+.investigation-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+
+.dossier-card {
+  border-color: rgba(229, 159, 60, 0.45);
+}
+
+.dossier-subhead {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 5px;
+  letter-spacing: 0.04em;
+}
+
+.hypothesis-row {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.hypothesis-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hypothesis-conf {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent-bright);
+  min-width: 34px;
+}
+
+.hypothesis-evidence {
+  margin-top: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.proto-kv-grid {
+  display: grid;
+  grid-template-columns: 98px 1fr;
+  gap: 3px 8px;
+  font-size: 11px;
+}
+
+.proto-k {
+  font-family: var(--mono);
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.proto-v {
+  font-family: var(--mono);
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.intel-item {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.intel-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
 .ip-legend {
   display: flex;
   align-items: center;

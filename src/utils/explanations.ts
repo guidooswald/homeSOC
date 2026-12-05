@@ -753,4 +753,9 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     body: "Exclude loopback (127.0.0.0/8, ::1) and traffic/sockets targeting this machine's own local IP addresses (e.g. local dev servers, HomeSOC Web UI polling, localhost IPC).",
     note: "Applies retroactively across the buffered history charts, 5m totals, and socket list.",
   },
+  deepInvestigate: {
+    title: "DEEP HOST INVESTIGATION",
+    body: "Runs a full 65,535 TCP port sweep on this single host, probes SNMP v2c (UDP 161), WS-Discovery/ONVIF (UDP 3702), SMB2 Negotiate (TCP 445), deep HTTP headers/cookies/Shodan-style favicon MMH3 & SHA-256 hashes, ICMP/PTR/NetBIOS, and queries online MAC registry, DuckDuckGo, Wikipedia & Wikidata to rank likely device types.",
+    note: "Only non-PII hardware/vendor/product strings leave the LAN during internet lookups.",
+  },
 };

@@ -203,11 +203,11 @@ pub fn port_risk_note(port: u16) -> Option<&'static str> {
     }
 }
 
-fn is_tls_port(port: u16) -> bool {
+pub(crate) fn is_tls_port(port: u16) -> bool {
     matches!(port, 443 | 4443 | 5001 | 5986 | 6443 | 7443 | 8443 | 8883 | 9443)
 }
 
-fn is_http_port(port: u16) -> bool {
+pub(crate) fn is_http_port(port: u16) -> bool {
     matches!(
         port,
         80 | 81
@@ -235,7 +235,7 @@ fn is_http_port(port: u16) -> bool {
     )
 }
 
-fn clean_banner(bytes: &[u8]) -> Option<String> {
+pub(crate) fn clean_banner(bytes: &[u8]) -> Option<String> {
     let raw = String::from_utf8_lossy(bytes);
     let cleaned: String = raw
         .chars()
@@ -307,8 +307,8 @@ pub fn extract_html_title(html: &str) -> Option<String> {
 }
 
 #[derive(Debug)]
-struct CertCaptureVerifier {
-    captured_der: Arc<Mutex<Option<Vec<u8>>>>,
+pub(crate) struct CertCaptureVerifier {
+    pub(crate) captured_der: Arc<Mutex<Option<Vec<u8>>>>,
 }
 
 impl ServerCertVerifier for CertCaptureVerifier {
@@ -417,7 +417,7 @@ fn parse_x509_der(der: &[u8]) -> Option<TlsCertInfo> {
     })
 }
 
-async fn probe_tls_and_http(ip: Ipv4Addr, port: u16) -> (Option<TlsCertInfo>, Option<u16>, Option<String>, Option<String>) {
+pub(crate) async fn probe_tls_and_http(ip: Ipv4Addr, port: u16) -> (Option<TlsCertInfo>, Option<u16>, Option<String>, Option<String>) {
     let captured = Arc::new(Mutex::new(None));
     let verifier = Arc::new(CertCaptureVerifier {
         captured_der: captured.clone(),
@@ -481,7 +481,7 @@ async fn probe_tls_and_http(ip: Ipv4Addr, port: u16) -> (Option<TlsCertInfo>, Op
     }
 }
 
-async fn probe_http(ip: Ipv4Addr, port: u16) -> (Option<u16>, Option<String>, Option<String>, Option<String>) {
+pub(crate) async fn probe_http(ip: Ipv4Addr, port: u16) -> (Option<u16>, Option<String>, Option<String>, Option<String>) {
     let addr = SocketAddr::new(IpAddr::V4(ip), port);
     let Ok(Ok(mut stream)) = tokio::time::timeout(Duration::from_millis(700), TcpStream::connect(addr)).await else {
         return (None, None, None, None);
@@ -523,7 +523,7 @@ async fn probe_http(ip: Ipv4Addr, port: u16) -> (Option<u16>, Option<String>, Op
     }
 }
 
-async fn probe_banner(ip: Ipv4Addr, port: u16) -> Option<String> {
+pub(crate) async fn probe_banner(ip: Ipv4Addr, port: u16) -> Option<String> {
     let addr = SocketAddr::new(IpAddr::V4(ip), port);
     let Ok(Ok(mut stream)) = tokio::time::timeout(Duration::from_millis(500), TcpStream::connect(addr)).await else {
         return None;

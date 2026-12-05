@@ -17,7 +17,9 @@ use tokio::sync::{broadcast, Mutex};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
+use homesoc_lib::investigator;
 use homesoc_lib::models::{
+    DeepInvestigationProgress, DeepInvestigationRequest, DeepInvestigationResult,
     DeviceMetaUpdate, ImportInventoryResult, InventoryInfo, NetworkInterface,
     ProcessTrafficSnapshot, ScanProgress, ScanRequest, ScanResult, StoredDeviceRecord,
     TrafficSnapshot,
@@ -32,6 +34,7 @@ struct WebState {
     store_lock: Mutex<()>,
     data_dir: PathBuf,
     progress_tx: broadcast::Sender<ScanProgress>,
+    investigate_progress_tx: broadcast::Sender<DeepInvestigationProgress>,
     traffic: Arc<TrafficMonitor>,
     process_traffic: Arc<ProcessTrafficMonitor>,
 }
@@ -237,6 +240,45 @@ async fn get_process_traffic_handler(
     Json(state.process_traffic.snapshot(window_secs, exclude_local))
 }
 
+#[derive(Deserialize)]
+struct CancelInvestigationBody {
+    device_id: String,
+}
+
+async fn start_deep_investigation_handler(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<DeepInvestigationRequest>,
+) -> Result<Json<DeepInvestigationResult>, ApiError> {
+    let cancel = investigator::register_investigation_cancel(&request.device_id);
+    let tx = state.investigate_progress_tx.clone();
+    let res = investigator::run_deep_investigation(request, cancel, |progress| {
+        let _ = tx.send(progress);
+    })
+    .await
+    .map_err(ApiError::bad_request)?;
+    Ok(Json(res))
+}
+
+async fn cancel_deep_investigation_handler(
+    Json(body): Json<CancelInvestigationBody>,
+) -> Json<serde_json::Value> {
+    let cancelled = investigator::cancel_deep_investigation(&body.device_id);
+    Json(json!({ "ok": true, "cancelled": cancelled }))
+}
+
+async fn investigate_events_handler(
+    State(state): State<Arc<WebState>>,
+) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+    let rx = state.investigate_progress_tx.subscribe();
+    let stream = BroadcastStream::new(rx).filter_map(|item| match item {
+        Ok(progress) => serde_json::to_string(&progress)
+            .ok()
+            .map(|data| Ok(Event::default().event("investigation-progress").data(data))),
+        Err(_) => None,
+    });
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
 #[allow(deprecated)]
 #[tokio::main]
 async fn main() {
@@ -249,6 +291,7 @@ async fn main() {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let data_dir = resolve_data_dir();
     let (progress_tx, _) = broadcast::channel::<ScanProgress>(128);
+    let (investigate_progress_tx, _) = broadcast::channel::<DeepInvestigationProgress>(256);
     let traffic = Arc::new(TrafficMonitor::new());
     start_background_sampler(traffic.clone());
     let process_traffic = Arc::new(ProcessTrafficMonitor::new());
@@ -259,6 +302,7 @@ async fn main() {
         store_lock: Mutex::new(()),
         data_dir: data_dir.clone(),
         progress_tx,
+        investigate_progress_tx,
         traffic,
         process_traffic: process_traffic.clone(),
     });
@@ -276,6 +320,12 @@ async fn main() {
         .route("/api/inventory/import", post(import_inventory_handler))
         .route("/api/traffic", get(get_traffic_handler))
         .route("/api/processes/traffic", get(get_process_traffic_handler))
+        .route("/api/investigate", post(start_deep_investigation_handler))
+        .route(
+            "/api/investigate/cancel",
+            post(cancel_deep_investigation_handler),
+        )
+        .route("/api/investigate/events", get(investigate_events_handler))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(addr)

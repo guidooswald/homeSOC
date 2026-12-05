@@ -275,3 +275,140 @@ pub struct ProcessTrafficSnapshot {
     pub total_5m_tx_bytes: u64,
     pub processes: Vec<ProcessTrafficInfo>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeepInvestigationRequest {
+    pub device_id: String,
+    pub ip: String,
+    #[serde(default)]
+    pub mac: Option<String>,
+    #[serde(default)]
+    pub vendor: Option<String>,
+    #[serde(default)]
+    pub hostname: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub os_hint: Option<String>,
+    #[serde(default)]
+    pub is_gateway: bool,
+    #[serde(default)]
+    pub is_randomized_mac: bool,
+    #[serde(default)]
+    pub trust_status: TrustStatus,
+    #[serde(default)]
+    pub upnp: Option<UpnpInfo>,
+    #[serde(default)]
+    pub netbios: Option<NetbiosInfo>,
+    #[serde(default)]
+    pub mdns_services: Vec<MdnsService>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeepInvestigationProgress {
+    pub device_id: String,
+    pub stage: String,
+    pub message: String,
+    pub percent: u8,
+    pub ports_scanned: u32,
+    pub total_ports: u32,
+    pub open_ports_found: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SnmpInfo {
+    pub sys_descr: Option<String>,
+    pub sys_object_id: Option<String>,
+    pub sys_name: Option<String>,
+    pub sys_location: Option<String>,
+    pub sys_contact: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WsDiscoveryInfo {
+    pub types: Vec<String>,
+    pub scopes: Vec<String>,
+    pub xaddrs: Vec<String>,
+    pub endpoint_reference: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SmbInfo {
+    pub dialect: String,
+    pub signing_required: bool,
+    pub signing_enabled: bool,
+    pub server_guid: Option<String>,
+    pub os_guess: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HttpDeepFingerprint {
+    pub port: u16,
+    pub scheme: String,
+    pub status: Option<u16>,
+    pub server: Option<String>,
+    pub powered_by: Option<String>,
+    pub www_authenticate: Option<String>,
+    pub title: Option<String>,
+    pub generator: Option<String>,
+    pub location: Option<String>,
+    pub cookie_names: Vec<String>,
+    pub favicon_mmh3: Option<i32>,
+    pub favicon_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OnlineMacLookup {
+    pub mac_prefix: Option<String>,
+    pub company: Option<String>,
+    pub address: Option<String>,
+    pub country: Option<String>,
+    pub block_type: Option<String>,
+    pub updated: Option<String>,
+    pub is_rand: bool,
+    pub is_private: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebIntelItem {
+    pub source: String,
+    pub query: String,
+    pub title: String,
+    pub snippet: String,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceHypothesis {
+    pub label: String,
+    pub category: String,
+    pub confidence: u8,
+    pub evidence: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeepInvestigationResult {
+    pub device_id: String,
+    pub ip: String,
+    pub started_at: String,
+    pub finished_at: String,
+    pub duration_ms: u64,
+    pub cancelled: bool,
+    pub ports_scanned: u32,
+    pub open_ports: Vec<PortInfo>,
+    pub reverse_dns: Option<String>,
+    pub ping_rtt_ms: Option<u32>,
+    pub ping_ttl: Option<u8>,
+    pub os_hint: Option<String>,
+    pub netbios: Option<NetbiosInfo>,
+    pub snmp: Option<SnmpInfo>,
+    pub ws_discovery: Option<WsDiscoveryInfo>,
+    pub smb: Option<SmbInfo>,
+    pub http_fingerprints: Vec<HttpDeepFingerprint>,
+    pub mac_lookup: Option<OnlineMacLookup>,
+    pub web_intel: Vec<WebIntelItem>,
+    pub hypotheses: Vec<DeviceHypothesis>,
+    pub suggested_category: Option<String>,
+    pub findings: Vec<SecurityFinding>,
+    pub probe_notes: Vec<String>,
+}

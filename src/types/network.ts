@@ -248,3 +248,119 @@ export interface ProcessTrafficSnapshot {
   total_5m_tx_bytes: number;
   processes: ProcessTrafficInfo[];
 }
+
+export interface DeepInvestigationRequest {
+  device_id: string;
+  ip: string;
+  mac?: string | null;
+  vendor?: string | null;
+  hostname?: string | null;
+  display_name?: string | null;
+  os_hint?: string | null;
+  is_gateway: boolean;
+  is_randomized_mac: boolean;
+  trust_status: TrustStatus;
+  upnp?: UpnpInfo | null;
+  netbios?: NetbiosInfo | null;
+  mdns_services?: MdnsService[];
+}
+
+export interface DeepInvestigationProgress {
+  device_id: string;
+  stage: string;
+  message: string;
+  percent: number;
+  ports_scanned: number;
+  total_ports: number;
+  open_ports_found: number;
+}
+
+export interface SnmpInfo {
+  sys_descr: string | null;
+  sys_object_id: string | null;
+  sys_name: string | null;
+  sys_location: string | null;
+  sys_contact: string | null;
+}
+
+export interface WsDiscoveryInfo {
+  types: string[];
+  scopes: string[];
+  xaddrs: string[];
+  endpoint_reference: string | null;
+}
+
+export interface SmbInfo {
+  dialect: string;
+  signing_required: boolean;
+  signing_enabled: boolean;
+  server_guid: string | null;
+  os_guess: string | null;
+}
+
+export interface HttpDeepFingerprint {
+  port: number;
+  scheme: string;
+  status: number | null;
+  server: string | null;
+  powered_by: string | null;
+  www_authenticate: string | null;
+  title: string | null;
+  generator: string | null;
+  location: string | null;
+  cookie_names: string[];
+  favicon_mmh3: number | null;
+  favicon_sha256: string | null;
+}
+
+export interface OnlineMacLookup {
+  mac_prefix: string | null;
+  company: string | null;
+  address: string | null;
+  country: string | null;
+  block_type: string | null;
+  updated: string | null;
+  is_rand: boolean;
+  is_private: boolean;
+}
+
+export interface WebIntelItem {
+  source: string;
+  query: string;
+  title: string;
+  snippet: string;
+  url: string | null;
+}
+
+export interface DeviceHypothesis {
+  label: string;
+  category: string;
+  confidence: number;
+  evidence: string[];
+}
+
+export interface DeepInvestigationResult {
+  device_id: string;
+  ip: string;
+  started_at: string;
+  finished_at: string;
+  duration_ms: number;
+  cancelled: boolean;
+  ports_scanned: number;
+  open_ports: PortInfo[];
+  reverse_dns: string | null;
+  ping_rtt_ms: number | null;
+  ping_ttl: number | null;
+  os_hint: string | null;
+  netbios: NetbiosInfo | null;
+  snmp: SnmpInfo | null;
+  ws_discovery: WsDiscoveryInfo | null;
+  smb: SmbInfo | null;
+  http_fingerprints: HttpDeepFingerprint[];
+  mac_lookup: OnlineMacLookup | null;
+  web_intel: WebIntelItem[];
+  hypotheses: DeviceHypothesis[];
+  suggested_category: string | null;
+  findings: SecurityFinding[];
+  probe_notes: string[];
+}

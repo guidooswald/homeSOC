@@ -1,6 +1,9 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
+  DeepInvestigationProgress,
+  DeepInvestigationRequest,
+  DeepInvestigationResult,
   DeviceMetaUpdate,
   ImportInventoryResult,
   InventoryInfo,
@@ -184,6 +187,65 @@ export async function subscribeScanProgress(
   source.addEventListener("scan-progress", handleProgress as EventListener);
   return () => {
     source.removeEventListener("scan-progress", handleProgress as EventListener);
+    source.close();
+  };
+}
+
+export async function startDeepInvestigation(
+  request: DeepInvestigationRequest
+): Promise<DeepInvestigationResult> {
+  if (isTauri()) {
+    return invoke<DeepInvestigationResult>("start_deep_investigation", {
+      request,
+    });
+  }
+  return apiRequest<DeepInvestigationResult>("/api/investigate", {
+    method: "POST",
+    body: JSON.stringify(request),
+  });
+}
+
+export async function cancelDeepInvestigation(deviceId: string): Promise<void> {
+  if (isTauri()) {
+    await invoke<boolean>("cancel_deep_investigation", { deviceId });
+    return;
+  }
+  await apiRequest<{ ok: boolean }>("/api/investigate/cancel", {
+    method: "POST",
+    body: JSON.stringify({ device_id: deviceId }),
+  });
+}
+
+export async function subscribeInvestigationProgress(
+  onProgress: (progress: DeepInvestigationProgress) => void
+): Promise<() => void> {
+  if (isTauri()) {
+    return listen<DeepInvestigationProgress>(
+      "investigation-progress",
+      (event) => {
+        onProgress(event.payload);
+      }
+    );
+  }
+
+  const source = new EventSource("/api/investigate/events");
+  const handleProgress = (event: MessageEvent) => {
+    try {
+      const payload = JSON.parse(event.data) as DeepInvestigationProgress;
+      onProgress(payload);
+    } catch {
+      // Ignore malformed SSE chunks
+    }
+  };
+  source.addEventListener(
+    "investigation-progress",
+    handleProgress as EventListener
+  );
+  return () => {
+    source.removeEventListener(
+      "investigation-progress",
+      handleProgress as EventListener
+    );
     source.close();
   };
 }
