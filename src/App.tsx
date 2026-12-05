@@ -214,6 +214,14 @@ export function App() {
       return 460;
     }
   });
+  const [procInspectorWidth, setProcInspectorWidth] = useState<number>(() => {
+    try {
+      const raw = Number(localStorage.getItem("homesoc.ui.procInspectorWidth"));
+      return Number.isFinite(raw) && raw >= 320 && raw <= 1400 ? raw : 600;
+    } catch {
+      return 600;
+    }
+  });
   const [draggingSplit, setDraggingSplit] = useState(false);
   const muxRef = useRef<HTMLElement | null>(null);
 
@@ -344,6 +352,14 @@ export function App() {
     }
   }, [inspectorWidth]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem("homesoc.ui.procInspectorWidth", String(Math.round(procInspectorWidth)));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [procInspectorWidth]);
+
   const handleSplitterPointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       e.preventDefault();
@@ -357,7 +373,14 @@ export function App() {
         const container = muxRef.current;
         if (!container) return;
         const rect = container.getBoundingClientRect();
-        const railWidth = activeView === "lan" && railOpen ? 196 : 0;
+        if (activeView === "processes") {
+          const maxProcInspector = Math.max(320, rect.width - 360);
+          const nextWidth = rect.right - moveEvent.clientX;
+          const clamped = Math.min(maxProcInspector, Math.max(320, nextWidth));
+          setProcInspectorWidth(Math.round(clamped));
+          return;
+        }
+        const railWidth = railOpen ? 196 : 0;
         const maxInspector = Math.max(280, rect.width - railWidth - 320);
         const nextWidth = rect.right - moveEvent.clientX;
         const clamped = Math.min(maxInspector, Math.max(280, nextWidth));
@@ -867,10 +890,10 @@ export function App() {
           windowSecs={processWindow}
           onWindowChange={setProcessWindow}
           devices={devices}
-          inspectorWidth={inspectorWidth}
+          inspectorWidth={procInspectorWidth}
           draggingSplit={draggingSplit}
           onSplitterPointerDown={handleSplitterPointerDown}
-          onResetSplitter={() => setInspectorWidth(460)}
+          onResetSplitter={() => setProcInspectorWidth(600)}
         />
       ) : (
         <main

@@ -1355,7 +1355,7 @@ body,
 }
 
 .proc-mux-grid {
-  grid-template-columns: minmax(360px, 1fr) 5px var(--inspector-width, 460px);
+  grid-template-columns: minmax(360px, 1fr) 5px var(--inspector-width, 600px);
 }
 
 .proc-pane-header {
@@ -1460,12 +1460,17 @@ body,
   padding: 4px 6px;
   font-size: 10px;
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .proc-conn-table td {
   padding: 4px 6px;
   border-bottom: 1px solid var(--border-subtle);
-  word-break: break-all;
+  vertical-align: middle;
+}
+
+.proc-col-nowrap {
+  white-space: nowrap;
 }
 
 .proc-state-est {

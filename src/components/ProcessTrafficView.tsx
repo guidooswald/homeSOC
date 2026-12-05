@@ -849,8 +849,8 @@ export function ProcessTrafficView({
                           : undefined;
                         return (
                           <tr key={`${conn.protocol}-${conn.local_port}-${conn.remote_addr ?? "none"}-${conn.remote_port ?? 0}-${idx}`}>
-                            <td className="mono-strong">{conn.protocol}</td>
-                            <td>
+                            <td className="mono-strong proc-col-nowrap">{conn.protocol}</td>
+                            <td className="proc-col-nowrap">
                               <span
                                 className={
                                   conn.state === "ESTABLISHED"
@@ -863,9 +863,11 @@ export function ProcessTrafficView({
                                 {conn.state}
                               </span>
                             </td>
-                            <td>{formatEndpoint(conn.local_addr, conn.local_port)}</td>
+                            <td className="proc-col-nowrap">
+                              {formatEndpoint(conn.local_addr, conn.local_port)}
+                            </td>
                             <td>
-                              <span>
+                              <span className="proc-col-nowrap">
                                 {formatEndpoint(conn.remote_addr, conn.remote_port)}
                               </span>
                               {lanMatch && (
