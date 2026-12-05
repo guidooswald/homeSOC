@@ -2109,27 +2109,47 @@ body,
 }
 
 .wifi-spectrum-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
-  gap: 8px;
-  padding: 8px 10px;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  padding: 6px 10px;
   background: var(--bg-root);
-  border-bottom: 1px solid var(--border-strong);
-  max-height: 44vh;
-  overflow-y: auto;
   flex-shrink: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  min-height: 185px;
 }
 
-.wifi-spectrum-grid.single-band {
-  grid-template-columns: 1fr;
+.wifi-band-slot {
+  display: flex;
+  min-width: 220px;
+  min-height: 0;
+}
+
+.wifi-band-splitter {
+  width: 8px;
+  flex: 0 0 8px;
+  background: transparent;
+}
+
+.wifi-band-splitter::before {
+  left: 3.5px;
+}
+
+.wifi-band-splitter:hover::before,
+.wifi-band-splitter.dragging::before {
+  left: 2.5px;
 }
 
 .wifi-band-card {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  height: 100%;
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   min-width: 0;
+  min-height: 0;
 }
 
 .wifi-band-card-head {
@@ -2189,13 +2209,19 @@ body,
 
 .wifi-spectrum-stage {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
   background: linear-gradient(180deg, rgba(16, 14, 12, 0.96) 0%, rgba(22, 19, 16, 0.98) 100%);
   padding: 4px 6px 2px;
 }
 
 .wifi-spectrum-svg {
   width: 100%;
-  height: 175px;
+  flex: 1 1 0;
+  min-height: 92px;
+  height: 100%;
   display: block;
 }
 
@@ -2364,32 +2390,58 @@ body,
   width: 100%;
 }
 
+.wifi-table th {
+  position: relative;
+}
+
+.wifi-table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .wifi-col-cursor {
   width: 18px;
 }
 
-.wifi-col-ssid {
+.wifi-col-spacer {
   width: auto;
+  padding: 0 !important;
 }
 
-.wifi-col-channel {
-  width: 146px;
+.wifi-col-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+  z-index: 3;
 }
 
-.wifi-col-signal {
-  width: 112px;
+.wifi-col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 3px;
+  width: 1px;
+  background: var(--border-subtle);
+  transition: background-color 0.1s, width 0.1s, left 0.1s;
 }
 
-.wifi-col-phy {
-  width: 122px;
+.wifi-col-resizer:hover::after,
+.wifi-col-resizer.dragging::after {
+  left: 2px;
+  width: 2px;
+  background: var(--accent);
 }
 
-.wifi-col-sec {
-  width: 142px;
-}
-
-.wifi-col-load {
-  width: 72px;
+.wifi-spark-splitter {
+  height: 5px;
+  margin-top: 2px;
+  background: transparent;
 }
 
 .wifi-row-overlap td:first-child {

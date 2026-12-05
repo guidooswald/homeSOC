@@ -2,7 +2,11 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
+  Fragment,
+  useCallback,
+  useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -25,6 +29,31 @@ type WifiFilterKey = "all" | "overlap" | "connected" | "insecure";
 type WifiSortKey = "signal" | "ssid" | "channel" | "band" | "security";
 type SortDir = "asc" | "desc";
 type BandScope = "all" | "2.4ghz" | "5ghz" | "6ghz";
+type WifiColKey = "ssid" | "channel" | "signal" | "phy" | "security" | "load";
+
+const DEFAULT_WIFI_COL_WIDTHS: Record<WifiColKey, number> = {
+  ssid: 240,
+  channel: 150,
+  signal: 116,
+  phy: 126,
+  security: 146,
+  load: 78,
+};
+
+const MIN_WIFI_COL_WIDTHS: Record<WifiColKey, number> = {
+  ssid: 120,
+  channel: 105,
+  signal: 84,
+  phy: 84,
+  security: 92,
+  load: 56,
+};
+
+const DEFAULT_BAND_WEIGHTS: Record<string, number> = {
+  "2.4ghz": 1,
+  "5ghz": 1,
+  "6ghz": 1,
+};
 
 interface WifiViewProps {
   mainRef: RefObject<HTMLElement | null>;
@@ -134,9 +163,11 @@ function buildChannelEnvelopePath(
 function RssiSparkline({
   samples,
   color,
+  height,
 }: {
   samples: WifiRssiSample[];
   color: string;
+  height: number;
 }) {
   const vbW = 460;
   const vbH = 74;
@@ -174,7 +205,11 @@ function RssiSparkline({
 
   return (
     <div className="wifi-rssi-spark-wrap">
-      <svg className="wifi-rssi-spark-svg" viewBox={`0 0 ${vbW} ${vbH}`}>
+      <svg
+        className="wifi-rssi-spark-svg"
+        viewBox={`0 0 ${vbW} ${vbH}`}
+        style={{ height: `${height}px` }}
+      >
         {[-30, -50, -70, -90].map((dbm) => {
           const y = yForRssi(dbm);
           return (
@@ -854,6 +889,280 @@ export function WifiView({
   const [sortBy, setSortBy] = useState<WifiSortKey>("signal");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
 
+  const wifiViewRef = useRef<HTMLDivElement | null>(null);
+  const bandCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const [spectrumHeight, setSpectrumHeight] = useState<number>(() => {
+    try {
+      const raw = Number(localStorage.getItem("homesoc.ui.wifiSpectrumHeight"));
+      return Number.isFinite(raw) && raw >= 185 && raw <= 680 ? raw : 290;
+    } catch {
+      return 290;
+    }
+  });
+  const [draggingSpectrumH, setDraggingSpectrumH] = useState(false);
+
+  const [bandWeights, setBandWeights] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem("homesoc.ui.wifiBandWeights");
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        return {
+          "2.4ghz": typeof parsed["2.4ghz"] === "number" && parsed["2.4ghz"] > 0.1 ? parsed["2.4ghz"] : 1,
+          "5ghz": typeof parsed["5ghz"] === "number" && parsed["5ghz"] > 0.1 ? parsed["5ghz"] : 1,
+          "6ghz": typeof parsed["6ghz"] === "number" && parsed["6ghz"] > 0.1 ? parsed["6ghz"] : 1,
+        };
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return { ...DEFAULT_BAND_WEIGHTS };
+  });
+  const [draggingBandIdx, setDraggingBandIdx] = useState<number | null>(null);
+
+  const [sparkHeight, setSparkHeight] = useState<number>(() => {
+    try {
+      const raw = Number(localStorage.getItem("homesoc.ui.wifiSparkHeight"));
+      return Number.isFinite(raw) && raw >= 48 && raw <= 240 ? raw : 74;
+    } catch {
+      return 74;
+    }
+  });
+  const [draggingSparkH, setDraggingSparkH] = useState(false);
+
+  const [colWidths, setColWidths] = useState<Record<WifiColKey, number>>(() => {
+    try {
+      const raw = localStorage.getItem("homesoc.ui.wifiColWidths");
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<Record<WifiColKey, unknown>>;
+        return {
+          ssid:
+            typeof parsed.ssid === "number" && parsed.ssid >= MIN_WIFI_COL_WIDTHS.ssid
+              ? parsed.ssid
+              : DEFAULT_WIFI_COL_WIDTHS.ssid,
+          channel:
+            typeof parsed.channel === "number" && parsed.channel >= MIN_WIFI_COL_WIDTHS.channel
+              ? parsed.channel
+              : DEFAULT_WIFI_COL_WIDTHS.channel,
+          signal:
+            typeof parsed.signal === "number" && parsed.signal >= MIN_WIFI_COL_WIDTHS.signal
+              ? parsed.signal
+              : DEFAULT_WIFI_COL_WIDTHS.signal,
+          phy:
+            typeof parsed.phy === "number" && parsed.phy >= MIN_WIFI_COL_WIDTHS.phy
+              ? parsed.phy
+              : DEFAULT_WIFI_COL_WIDTHS.phy,
+          security:
+            typeof parsed.security === "number" && parsed.security >= MIN_WIFI_COL_WIDTHS.security
+              ? parsed.security
+              : DEFAULT_WIFI_COL_WIDTHS.security,
+          load:
+            typeof parsed.load === "number" && parsed.load >= MIN_WIFI_COL_WIDTHS.load
+              ? parsed.load
+              : DEFAULT_WIFI_COL_WIDTHS.load,
+        };
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return { ...DEFAULT_WIFI_COL_WIDTHS };
+  });
+  const [draggingCol, setDraggingCol] = useState<WifiColKey | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("homesoc.ui.wifiSpectrumHeight", String(Math.round(spectrumHeight)));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [spectrumHeight]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("homesoc.ui.wifiBandWeights", JSON.stringify(bandWeights));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [bandWeights]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("homesoc.ui.wifiSparkHeight", String(Math.round(sparkHeight)));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [sparkHeight]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("homesoc.ui.wifiColWidths", JSON.stringify(colWidths));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [colWidths]);
+
+  const handleSpectrumHeightDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startY = e.clientY;
+      const startH = spectrumHeight;
+      const viewHeight = wifiViewRef.current?.getBoundingClientRect().height ?? window.innerHeight;
+      const maxH = Math.max(260, Math.floor(viewHeight * 0.72));
+      setDraggingSpectrumH(true);
+      const prevCursor = document.body.style.cursor;
+      const prevSelect = document.body.style.userSelect;
+      document.body.style.cursor = "row-resize";
+      document.body.style.userSelect = "none";
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const delta = moveEvent.clientY - startY;
+        const clamped = Math.min(maxH, Math.max(185, startH + delta));
+        setSpectrumHeight(Math.round(clamped));
+      };
+
+      const onUp = () => {
+        setDraggingSpectrumH(false);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevSelect;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [spectrumHeight]
+  );
+
+  const handleBandSplitDown = useCallback(
+    (
+      e: ReactPointerEvent<HTMLDivElement>,
+      leftBand: string,
+      rightBand: string,
+      idx: number
+    ) => {
+      e.preventDefault();
+      const leftEl = bandCardRefs.current[leftBand];
+      const rightEl = bandCardRefs.current[rightBand];
+      if (!leftEl || !rightEl) return;
+
+      const startX = e.clientX;
+      const startLeftPx = leftEl.getBoundingClientRect().width;
+      const startRightPx = rightEl.getBoundingClientRect().width;
+      const totalPx = startLeftPx + startRightPx;
+      if (totalPx <= 0) return;
+
+      const wLeftStart = bandWeights[leftBand] ?? 1;
+      const wRightStart = bandWeights[rightBand] ?? 1;
+      const combinedWeight = wLeftStart + wRightStart;
+      const minPx = Math.min(220, totalPx * 0.2);
+
+      setDraggingBandIdx(idx);
+      const prevCursor = document.body.style.cursor;
+      const prevSelect = document.body.style.userSelect;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const dx = moveEvent.clientX - startX;
+        const nextLeftPx = Math.min(totalPx - minPx, Math.max(minPx, startLeftPx + dx));
+        const ratio = nextLeftPx / totalPx;
+        setBandWeights((prev) => ({
+          ...prev,
+          [leftBand]: Number((combinedWeight * ratio).toFixed(4)),
+          [rightBand]: Number((combinedWeight * (1 - ratio)).toFixed(4)),
+        }));
+      };
+
+      const onUp = () => {
+        setDraggingBandIdx(null);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevSelect;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [bandWeights]
+  );
+
+  const handleSparkHeightDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startY = e.clientY;
+      const startH = sparkHeight;
+      setDraggingSparkH(true);
+      const prevCursor = document.body.style.cursor;
+      const prevSelect = document.body.style.userSelect;
+      document.body.style.cursor = "row-resize";
+      document.body.style.userSelect = "none";
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const delta = moveEvent.clientY - startY;
+        const clamped = Math.min(240, Math.max(48, startH + delta));
+        setSparkHeight(Math.round(clamped));
+      };
+
+      const onUp = () => {
+        setDraggingSparkH(false);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevSelect;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [sparkHeight]
+  );
+
+  const handleColResizeDown = useCallback(
+    (e: ReactPointerEvent<HTMLSpanElement>, col: WifiColKey) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startW = colWidths[col];
+      const minW = MIN_WIFI_COL_WIDTHS[col];
+      setDraggingCol(col);
+      const prevCursor = document.body.style.cursor;
+      const prevSelect = document.body.style.userSelect;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const nextW = Math.min(640, Math.max(minW, Math.round(startW + (moveEvent.clientX - startX))));
+        setColWidths((prev) => ({ ...prev, [col]: nextW }));
+      };
+
+      const onUp = () => {
+        setDraggingCol(null);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevSelect;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [colWidths]
+  );
+
+  const resetColWidth = useCallback((col: WifiColKey) => {
+    setColWidths((prev) => ({ ...prev, [col]: DEFAULT_WIFI_COL_WIDTHS[col] }));
+  }, []);
+
   const adapter = snapshot?.adapter ?? null;
   const allNetworks = snapshot?.networks ?? [];
   const allOverlaps = snapshot?.overlaps ?? [];
@@ -963,9 +1272,16 @@ export function WifiView({
   const is404 = error?.includes("404") ?? false;
   const overlapNetworkCount = allNetworks.filter((n) => n.overlap_severity !== "none").length;
   const insecureCount = allNetworks.filter(isSecurityWeak).length;
+  const totalColsWidth =
+    colWidths.ssid +
+    colWidths.channel +
+    colWidths.signal +
+    colWidths.phy +
+    colWidths.security +
+    colWidths.load;
 
   return (
-    <div className="wifi-view">
+    <div ref={wifiViewRef} className="wifi-view">
       {/* Top Control & Adapter Bar */}
       <div className="wifi-toolbar">
         <div className="wifi-adapter-group">
@@ -1088,20 +1404,58 @@ export function WifiView({
         className={`wifi-spectrum-grid ${
           visibleBands.length === 1 ? "single-band" : ""
         }`}
+        style={{ height: `${spectrumHeight}px` }}
       >
-        {visibleBands.map((band) => (
-          <WifiBandSpectrumChart
-            key={band}
-            band={band}
-            networks={allNetworks.filter((n) => n.band === band)}
-            overlaps={allOverlaps.filter((o) => o.band === band)}
-            recommendation={recommendations.find((r) => r.band === band)}
-            selectedBssid={selectedNet?.bssid ?? null}
-            onSelectBssid={(bssid) => onSelectBssid(bssid)}
-            expanded={visibleBands.length === 1}
-          />
+        {visibleBands.map((band, idx) => (
+          <Fragment key={band}>
+            <div
+              ref={(el) => {
+                bandCardRefs.current[band] = el;
+              }}
+              className="wifi-band-slot"
+              style={{
+                flex:
+                  visibleBands.length === 1
+                    ? "1 1 auto"
+                    : `${bandWeights[band] ?? 1} 1 0`,
+              }}
+            >
+              <WifiBandSpectrumChart
+                band={band}
+                networks={allNetworks.filter((n) => n.band === band)}
+                overlaps={allOverlaps.filter((o) => o.band === band)}
+                recommendation={recommendations.find((r) => r.band === band)}
+                selectedBssid={selectedNet?.bssid ?? null}
+                onSelectBssid={(bssid) => onSelectBssid(bssid)}
+                expanded={visibleBands.length === 1}
+              />
+            </div>
+            {idx < visibleBands.length - 1 && (
+              <div
+                className={`mux-splitter wifi-band-splitter ${
+                  draggingBandIdx === idx ? "dragging" : ""
+                }`}
+                role="separator"
+                aria-orientation="vertical"
+                title="Drag to resize band graphs (double-click to reset)"
+                onPointerDown={(e) =>
+                  handleBandSplitDown(e, band, visibleBands[idx + 1], idx)
+                }
+                onDoubleClick={() => setBandWeights({ ...DEFAULT_BAND_WEIGHTS })}
+              />
+            )}
+          </Fragment>
         ))}
       </div>
+
+      <div
+        className={`traffic-splitter wifi-h-splitter ${draggingSpectrumH ? "dragging" : ""}`}
+        role="separator"
+        aria-orientation="horizontal"
+        title="Drag to resize RF spectrum height (double-click to reset)"
+        onPointerDown={handleSpectrumHeightDown}
+        onDoubleClick={() => setSpectrumHeight(290)}
+      />
 
       {/* Bottom Split: Network Matrix + AP Inspector */}
       <main
@@ -1172,15 +1526,19 @@ export function WifiView({
             </div>
           ) : (
             <div className="table-scroll">
-              <table className="device-table wifi-table">
+              <table
+                className="device-table wifi-table"
+                style={{ minWidth: `${18 + totalColsWidth}px` }}
+              >
                 <colgroup>
                   <col className="wifi-col-cursor" />
-                  <col className="wifi-col-ssid" />
-                  <col className="wifi-col-channel" />
-                  <col className="wifi-col-signal" />
-                  <col className="wifi-col-phy" />
-                  <col className="wifi-col-sec" />
-                  <col className="wifi-col-load" />
+                  <col style={{ width: `${colWidths.ssid}px` }} />
+                  <col style={{ width: `${colWidths.channel}px` }} />
+                  <col style={{ width: `${colWidths.signal}px` }} />
+                  <col style={{ width: `${colWidths.phy}px` }} />
+                  <col style={{ width: `${colWidths.security}px` }} />
+                  <col style={{ width: `${colWidths.load}px` }} />
+                  <col className="wifi-col-spacer" />
                 </colgroup>
                 <thead>
                   <tr>
@@ -1193,6 +1551,18 @@ export function WifiView({
                       >
                         SSID / BSSID / VENDOR{sortArrow("ssid")}
                       </button>
+                      <span
+                        className={`wifi-col-resizer ${draggingCol === "ssid" ? "dragging" : ""}`}
+                        role="separator"
+                        aria-orientation="vertical"
+                        title="Drag to resize column (double-click to reset)"
+                        onPointerDown={(e) => handleColResizeDown(e, "ssid")}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          resetColWidth("ssid");
+                        }}
+                      />
                     </th>
                     <th>
                       <button
@@ -1202,6 +1572,18 @@ export function WifiView({
                       >
                         BAND / CHANNEL{sortArrow("channel")}
                       </button>
+                      <span
+                        className={`wifi-col-resizer ${draggingCol === "channel" ? "dragging" : ""}`}
+                        role="separator"
+                        aria-orientation="vertical"
+                        title="Drag to resize column (double-click to reset)"
+                        onPointerDown={(e) => handleColResizeDown(e, "channel")}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          resetColWidth("channel");
+                        }}
+                      />
                     </th>
                     <th className="text-right">
                       <button
@@ -1211,8 +1593,34 @@ export function WifiView({
                       >
                         SIGNAL{sortArrow("signal")}
                       </button>
+                      <span
+                        className={`wifi-col-resizer ${draggingCol === "signal" ? "dragging" : ""}`}
+                        role="separator"
+                        aria-orientation="vertical"
+                        title="Drag to resize column (double-click to reset)"
+                        onPointerDown={(e) => handleColResizeDown(e, "signal")}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          resetColWidth("signal");
+                        }}
+                      />
                     </th>
-                    <th>GEN / RATE</th>
+                    <th>
+                      <span>GEN / RATE</span>
+                      <span
+                        className={`wifi-col-resizer ${draggingCol === "phy" ? "dragging" : ""}`}
+                        role="separator"
+                        aria-orientation="vertical"
+                        title="Drag to resize column (double-click to reset)"
+                        onPointerDown={(e) => handleColResizeDown(e, "phy")}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          resetColWidth("phy");
+                        }}
+                      />
+                    </th>
                     <th>
                       <button
                         type="button"
@@ -1221,8 +1629,35 @@ export function WifiView({
                       >
                         SECURITY{sortArrow("security")}
                       </button>
+                      <span
+                        className={`wifi-col-resizer ${draggingCol === "security" ? "dragging" : ""}`}
+                        role="separator"
+                        aria-orientation="vertical"
+                        title="Drag to resize column (double-click to reset)"
+                        onPointerDown={(e) => handleColResizeDown(e, "security")}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          resetColWidth("security");
+                        }}
+                      />
                     </th>
-                    <th>LOAD</th>
+                    <th>
+                      <span>LOAD</span>
+                      <span
+                        className={`wifi-col-resizer ${draggingCol === "load" ? "dragging" : ""}`}
+                        role="separator"
+                        aria-orientation="vertical"
+                        title="Drag to resize column (double-click to reset)"
+                        onPointerDown={(e) => handleColResizeDown(e, "load")}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          resetColWidth("load");
+                        }}
+                      />
+                    </th>
+                    <th className="wifi-col-spacer" />
                   </tr>
                 </thead>
                 <tbody>
@@ -1345,6 +1780,7 @@ export function WifiView({
                             </span>
                           )}
                         </td>
+                        <td className="wifi-col-spacer" />
                       </tr>
                     );
                   })}
@@ -1419,6 +1855,15 @@ export function WifiView({
                 <RssiSparkline
                   samples={signalHistory[selectedNet.bssid] ?? []}
                   color={colorForBssid(selectedNet.bssid)}
+                  height={sparkHeight}
+                />
+                <div
+                  className={`traffic-splitter wifi-spark-splitter ${draggingSparkH ? "dragging" : ""}`}
+                  role="separator"
+                  aria-orientation="horizontal"
+                  title="Drag to resize signal history chart (double-click to reset)"
+                  onPointerDown={handleSparkHeightDown}
+                  onDoubleClick={() => setSparkHeight(74)}
                 />
                 <div className="kv-grid" style={{ marginTop: 8 }}>
                   <span className="kv-key">BAND / CHANNEL</span>
