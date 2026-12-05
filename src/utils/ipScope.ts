@@ -122,3 +122,35 @@ export function ipScopeLabel(scope: IpScope): string {
       return "";
   }
 }
+
+const HTTPS_PORTS = new Set([443, 4443, 5001, 5986, 6443, 7443, 8443, 9443, 10443]);
+
+export function buildIpWebUrl(
+  rawAddr: string | null | undefined,
+  port?: number | null
+): string | null {
+  if (!rawAddr) return null;
+  const norm = normalizeIpString(rawAddr);
+  if (!norm || norm === "—" || norm === "*" || norm === "0.0.0.0" || norm === "::") {
+    return null;
+  }
+
+  const v4 = parseIpv4(norm);
+  const v6 = v4 ? null : parseIpv6FullGroups(norm);
+  if (!v4 && (!v6 || v6.every((g) => g === 0))) {
+    return null;
+  }
+
+  const host = norm.includes(":") ? `[${norm}]` : norm;
+
+  if (port != null && Number.isInteger(port) && port > 0 && port <= 65535) {
+    const isHttps = HTTPS_PORTS.has(port);
+    const scheme = isHttps ? "https" : "http";
+    const defaultPort = isHttps ? 443 : 80;
+    const portSuffix = port === defaultPort ? "" : `:${port}`;
+    return `${scheme}://${host}${portSuffix}`;
+  }
+
+  const scope = classifyIpScope(norm, new Set());
+  return `${scope === "external" ? "https" : "http"}://${host}`;
+}

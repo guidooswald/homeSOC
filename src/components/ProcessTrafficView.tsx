@@ -16,7 +16,7 @@ import {
   TrafficWindow,
 } from "../types/network";
 import { FIELD_EXPLANATIONS } from "../utils/explanations";
-import { classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
+import { buildIpWebUrl, classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
 import { formatBytes, formatRate } from "./TrafficChart";
 import { TuiTooltip } from "./TuiTooltip";
 
@@ -65,10 +65,12 @@ function ColoredEndpoint({
   addr,
   port,
   selfIps,
+  clickable = false,
 }: {
   addr: string | null;
   port: number | null;
   selfIps: ReadonlySet<string>;
+  clickable?: boolean;
 }) {
   if (!addr && port === null) {
     return <span className="muted">—</span>;
@@ -77,6 +79,21 @@ function ColoredEndpoint({
   const hostText = rawAddr.includes(":") ? `[${rawAddr}]` : rawAddr;
   const scope = classifyIpScope(addr, selfIps);
   const title = ipScopeLabel(scope);
+  const href = clickable ? buildIpWebUrl(addr, port) : null;
+  if (href) {
+    return (
+      <a
+        className="proc-col-nowrap ip-link"
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={title ? `${title} · Open ${href} in new tab` : `Open ${href} in new tab`}
+      >
+        <span className={`ip-addr ${ipScopeClass(scope)}`}>{hostText}</span>
+        {port !== null && <span className="ip-port">:{port}</span>}
+      </a>
+    );
+  }
   return (
     <span className="proc-col-nowrap" title={title || undefined}>
       <span className={`ip-addr ${ipScopeClass(scope)}`}>{hostText}</span>
@@ -1160,6 +1177,7 @@ export function ProcessTrafficView({
                                     addr={conn.remote_addr}
                                     port={conn.remote_port}
                                     selfIps={selfIps}
+                                    clickable
                                   />
                                   {lanMatch && (
                                     <span className="proc-lan-tag">

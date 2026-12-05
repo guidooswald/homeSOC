@@ -21,7 +21,7 @@ import {
   TRUST_EXPLANATIONS,
 } from "../utils/explanations";
 import { CategoryIcon, categoryIconTone, DEVICE_CATEGORIES } from "./CategoryIcon";
-import { classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
+import { buildIpWebUrl, classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
 import { TuiTooltip } from "./TuiTooltip";
 
 interface DeviceDetailPanelProps {
@@ -248,6 +248,9 @@ export function DeviceDetailPanel({
     : classifyIpScope(device.ip, selfIps);
   const ipClass = `ip-addr ${ipScopeClass(ipScope)}`;
   const ipTitle = ipScopeLabel(ipScope) || undefined;
+  const has80 = device.open_ports.some((p) => p.port === 80);
+  const has443 = device.open_ports.some((p) => p.port === 443);
+  const ipHref = buildIpWebUrl(device.ip, has443 && !has80 ? 443 : null);
 
   return (
     <aside className="pane">
@@ -274,9 +277,25 @@ export function DeviceDetailPanel({
               </div>
             </div>
             <div className="detail-subtitle">
-              <span className={ipClass} title={ipTitle}>
-                {device.ip}
-              </span>{" "}
+              {ipHref ? (
+                <a
+                  className="ip-link"
+                  href={ipHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={
+                    ipTitle
+                      ? `${ipTitle} · Open ${ipHref} in new tab`
+                      : `Open ${ipHref} in new tab`
+                  }
+                >
+                  <span className={ipClass}>{device.ip}</span>
+                </a>
+              ) : (
+                <span className={ipClass} title={ipTitle}>
+                  {device.ip}
+                </span>
+              )}{" "}
               · {device.mac ?? "NO_MAC"} ·{" "}
               <TuiTooltip {...explainCategory(device.device_category)} underline>
                 <span>{device.device_category}</span>

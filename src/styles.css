@@ -1821,6 +1821,26 @@ body,
   color: var(--text-secondary);
 }
 
+.ip-link {
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ip-link .ip-addr {
+  text-decoration: underline dotted rgba(255, 255, 255, 0.25);
+  text-underline-offset: 2px;
+}
+
+.ip-link:hover .ip-addr,
+.ip-link:focus-visible .ip-addr {
+  text-decoration: underline solid currentColor;
+}
+
+.ip-link:hover .ip-port,
+.ip-link:focus-visible .ip-port {
+  color: var(--text-primary);
+}
+
 /* Deep Investigation Dossier */
 .btn-investigate {
   border-color: var(--accent);
