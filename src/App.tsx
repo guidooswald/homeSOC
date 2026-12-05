@@ -699,6 +699,7 @@ export function App() {
     });
 
     try {
+      const selectedIface = interfaces.find((i) => i.id === selectedIfaceId);
       const result = await startDeepInvestigation({
         device_id: device.id,
         ip: device.ip,
@@ -713,6 +714,7 @@ export function App() {
         upnp: device.upnp,
         netbios: device.netbios,
         mdns_services: device.mdns_services,
+        gateway_ip: selectedIface?.gateway ?? null,
       });
 
       setInvestigationsByDevice((prev) => ({
@@ -733,14 +735,38 @@ export function App() {
           const mergedPorts = Array.from(mergedPortsMap.values()).sort(
             (a, b) => a.port - b.port
           );
+          const resolvedHostname =
+            d.hostname ||
+            result.gateway_ptr ||
+            result.dhcp?.hostname ||
+            result.reverse_dns ||
+            d.hostname;
+          const resolvedMdnsHost =
+            d.mdns_hostname || result.unicast_mdns?.hostname || d.mdns_hostname;
+          const recoveredName =
+            result.unicast_mdns?.friendly_name ||
+            (resolvedMdnsHost ? resolvedMdnsHost.replace(/\.local$/i, "") : null) ||
+            result.dhcp?.hostname ||
+            result.gateway_ptr;
+          const isFallbackLabel =
+            !d.custom_name &&
+            (d.display_name === d.ip ||
+              d.display_name.includes(`(${d.ip})`) ||
+              d.display_name.startsWith("Private / Randomized"));
+
           return {
             ...d,
             vendor: d.vendor || result.mac_lookup?.company || d.vendor,
-            hostname: d.hostname || result.reverse_dns || d.hostname,
+            hostname: resolvedHostname,
+            mdns_hostname: resolvedMdnsHost,
+            display_name:
+              isFallbackLabel && recoveredName ? recoveredName : d.display_name,
             os_hint: result.os_hint || d.os_hint,
             latency_ms: result.ping_rtt_ms ?? d.latency_ms,
             ttl: result.ping_ttl ?? d.ttl,
             netbios: result.netbios ?? d.netbios,
+            dhcp: result.dhcp ?? d.dhcp,
+            unicast_mdns: result.unicast_mdns ?? d.unicast_mdns,
             open_ports: mergedPorts,
             findings:
               result.findings.length > 0 || !result.cancelled

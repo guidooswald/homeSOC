@@ -530,6 +530,8 @@ mod tests {
                 mdns_services: vec![],
                 upnp: None,
                 netbios: None,
+                dhcp: None,
+                unicast_mdns: None,
                 findings: vec![],
                 trust_status: TrustStatus::Unknown,
                 custom_name: None,

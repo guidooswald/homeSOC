@@ -15,12 +15,14 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio_rustls::TlsConnector;
 
+use crate::dhcp_sniffer::DhcpMonitor;
 use crate::models::{
     DeepInvestigationProgress, DeepInvestigationRequest, DeepInvestigationResult, DeviceHypothesis,
-    HttpDeepFingerprint, OnlineMacLookup, PortInfo, SecurityFinding, SmbInfo, SnmpInfo,
-    WebIntelItem, WsDiscoveryInfo,
+    DhcpFingerprint, HttpDeepFingerprint, OnlineMacLookup, PortInfo, SecurityFinding, SmbInfo,
+    SnmpInfo, UnicastMdnsProbe, WebIntelItem, WsDiscoveryInfo,
 };
 use crate::scanner::arp::{icmp_ping, infer_os_from_ttl};
+use crate::scanner::mobile_id;
 use crate::scanner::netbios::query_netbios;
 use crate::scanner::ports::{
     clean_banner, extract_html_title, is_http_port, is_tls_port, port_risk_note, probe_banner,
@@ -66,6 +68,7 @@ fn clear_investigation_cancel(device_id: &str, token: &Arc<AtomicBool>) {
 pub async fn run_deep_investigation<F>(
     req: DeepInvestigationRequest,
     cancel: Arc<AtomicBool>,
+    dhcp_monitor: Option<Arc<DhcpMonitor>>,
     mut on_progress: F,
 ) -> Result<DeepInvestigationResult, String>
 where
@@ -291,13 +294,78 @@ where
 
     let ping_rtt_ms = ping_res.as_ref().map(|p| p.rtt_ms);
     let ping_ttl = ping_res.as_ref().map(|p| p.ttl);
-    let os_hint = smb
+    let mut os_hint = smb
         .as_ref()
         .and_then(|s| s.os_guess.clone())
         .or_else(|| ping_ttl.map(|ttl| infer_os_from_ttl(ttl).to_string()))
         .or_else(|| req.os_hint.clone());
     let netbios = nb_fresh.or_else(|| req.netbios.clone());
-    let reverse_dns = rdns.or_else(|| req.hostname.clone());
+    let mut reverse_dns = rdns.or_else(|| req.hostname.clone());
+
+    let mut gateway_ptr: Option<String> = None;
+    let mut unicast_mdns: Option<UnicastMdnsProbe> = None;
+    let mut dhcp: Option<DhcpFingerprint> = None;
+
+    if !cancel.load(Ordering::Relaxed)
+        && mobile_id::needs_mobile_identity_probe(
+            req.is_gateway,
+            req.is_randomized_mac,
+            reverse_dns.as_deref(),
+            None,
+            netbios.as_ref(),
+            req.upnp.as_ref(),
+            &open_ports,
+            os_hint.as_deref(),
+            ping_ttl,
+            &req.mdns_services,
+        )
+    {
+        let gateway_ip_parsed = req
+            .gateway_ip
+            .as_deref()
+            .and_then(|s| s.trim().parse::<Ipv4Addr>().ok());
+        let need_gw_ptr = reverse_dns.is_none();
+        let (gw_res, umdns_res) = tokio::join!(
+            async {
+                if need_gw_ptr {
+                    if let Some(gw) = gateway_ip_parsed {
+                        mobile_id::query_gateway_ptr(gw, target_ip).await
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            },
+            mobile_id::probe_unicast_mdns(target_ip)
+        );
+
+        dhcp = dhcp_monitor
+            .as_ref()
+            .and_then(|m| m.lookup(req.mac.as_deref(), Some(&target_ip.to_string())));
+
+        if let Some(ref gptr) = gw_res {
+            probe_notes.push(format!("Gateway DNS PTR returned hostname: {gptr}"));
+            if reverse_dns.is_none() {
+                reverse_dns = Some(gptr.clone());
+            }
+        }
+        gateway_ptr = gw_res;
+
+        if reverse_dns.is_none() {
+            if let Some(dhn) = dhcp.as_ref().and_then(|d| d.hostname.clone()) {
+                reverse_dns = Some(dhn);
+            }
+        }
+        if let Some(specific_os) = umdns_res
+            .as_ref()
+            .and_then(|u| u.os_guess.clone())
+            .or_else(|| dhcp.as_ref().and_then(|d| d.os_guess.clone()))
+        {
+            os_hint = Some(specific_os);
+        }
+        unicast_mdns = umdns_res;
+    }
 
     on_progress(DeepInvestigationProgress {
         device_id: req.device_id.clone(),
@@ -383,6 +451,8 @@ where
         os_hint.as_deref(),
         mac_lookup.as_ref(),
         &web_intel,
+        unicast_mdns.as_ref(),
+        dhcp.as_ref(),
     );
 
     let suggested_category = hypotheses
@@ -450,6 +520,9 @@ where
         hypotheses,
         suggested_category,
         port_insights,
+        gateway_ptr,
+        unicast_mdns,
+        dhcp,
         findings,
         probe_notes,
     })
@@ -1673,6 +1746,8 @@ pub fn synthesize_hypotheses(
     os_hint: Option<&str>,
     mac_lookup: Option<&OnlineMacLookup>,
     web_intel: &[WebIntelItem],
+    unicast_mdns: Option<&UnicastMdnsProbe>,
+    dhcp: Option<&DhcpFingerprint>,
 ) -> Vec<DeviceHypothesis> {
     struct Bucket {
         category: String,
@@ -1825,6 +1900,59 @@ pub fn synthesize_hypotheses(
             "Apple OUI / AirPlay (7000) / lockdown (62078)".to_string(),
             Some("Apple Mac / iPhone / Apple TV".to_string()),
         );
+    }
+
+    if let Some(um) = unicast_mdns {
+        let model = um.device_model.as_deref().unwrap_or("");
+        let os_g = um.os_guess.as_deref().unwrap_or("");
+        if os_g.contains("iOS") || os_g.contains("iPadOS") || os_g.contains("Apple") || !model.is_empty() {
+            let lbl = if !model.is_empty() {
+                format!("Apple Device ({model})")
+            } else {
+                os_g.to_string()
+            };
+            let ev = if !model.is_empty() {
+                format!("Unicast mDNS TXT model: {model}")
+            } else {
+                format!("Unicast mDNS probe: {}", um.friendly_name.as_deref().or(um.hostname.as_deref()).unwrap_or("Apple service"))
+            };
+            add_signal(&mut buckets, "apple", "Apple Device", 75, ev, Some(lbl));
+        }
+    }
+
+    if let Some(dh) = dhcp {
+        let dg = dh.device_guess.as_deref().unwrap_or("");
+        let og = dh.os_guess.as_deref().unwrap_or("");
+        if og.contains("Android") {
+            let ev = dh
+                .vendor_class
+                .as_deref()
+                .map(|vc| format!("DHCP Option 60: {vc}"))
+                .or_else(|| dh.hostname.as_deref().map(|h| format!("DHCP Option 12: {h}")))
+                .unwrap_or_else(|| "DHCP Option 55 Android signature".to_string());
+            add_signal(
+                &mut buckets,
+                "android_mobile",
+                "Mobile / Randomized",
+                80,
+                ev,
+                Some(if dg.is_empty() { "Android Mobile Device".to_string() } else { dg.to_string() }),
+            );
+        } else if og.contains("iOS") || og.contains("Apple") {
+            let ev = dh
+                .hostname
+                .as_deref()
+                .map(|h| format!("DHCP Option 12: {h}"))
+                .unwrap_or_else(|| "DHCP Option 55 Apple iOS/macOS signature".to_string());
+            add_signal(
+                &mut buckets,
+                "apple",
+                "Apple Device",
+                70,
+                ev,
+                Some(if dg.is_empty() { "Apple iPhone / iPad".to_string() } else { dg.to_string() }),
+            );
+        }
     }
 
     // Windows Workstation
@@ -2222,6 +2350,7 @@ mod tests {
             upnp: None,
             netbios: None,
             mdns_services: Vec::new(),
+            gateway_ip: None,
         };
         let ports = vec![PortInfo {
             port: 554,
@@ -2250,6 +2379,8 @@ mod tests {
             None,
             None,
             &[],
+            None,
+            None,
         );
         assert!(!hyps.is_empty());
         assert_eq!(hyps[0].category, "Camera / IoT");

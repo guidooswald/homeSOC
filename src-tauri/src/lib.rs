@@ -1,3 +1,4 @@
+pub mod dhcp_sniffer;
 pub mod investigator;
 pub mod models;
 pub mod port_intel;
@@ -14,6 +15,7 @@ use chrono::Utc;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 
+use crate::dhcp_sniffer::{start_dhcp_listener, DhcpMonitor};
 use crate::models::{
     DeepInvestigationRequest, DeepInvestigationResult, DeviceMetaUpdate, ImportInventoryResult,
     InventoryInfo, NetworkInterface, ProcessTrafficSnapshot, ScanRequest, ScanResult,
@@ -29,6 +31,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub traffic: Arc<TrafficMonitor>,
     pub process_traffic: Arc<ProcessTrafficMonitor>,
+    pub dhcp_monitor: Arc<DhcpMonitor>,
 }
 
 #[tauri::command]
@@ -57,9 +60,15 @@ async fn start_scan(
     let mut store = InventoryStore::load_from_dir(&state.data_dir)?;
 
     let app_handle = app.clone();
-    let result = scanner::run_network_scan(request, cancel_flag.clone(), &mut store, move |prog| {
-        let _ = app_handle.emit("scan-progress", &prog);
-    })
+    let result = scanner::run_network_scan(
+        request,
+        cancel_flag.clone(),
+        &mut store,
+        Some(state.dhcp_monitor.clone()),
+        move |prog| {
+            let _ = app_handle.emit("scan-progress", &prog);
+        },
+    )
     .await;
 
     let mut active = state.active_cancel.lock().await;
@@ -153,12 +162,18 @@ async fn get_process_traffic(
 #[tauri::command]
 async fn start_deep_investigation(
     app: AppHandle,
+    state: State<'_, AppState>,
     request: DeepInvestigationRequest,
 ) -> Result<DeepInvestigationResult, String> {
     let cancel = investigator::register_investigation_cancel(&request.device_id);
-    investigator::run_deep_investigation(request, cancel, |progress| {
-        let _ = app.emit("investigation-progress", progress);
-    })
+    investigator::run_deep_investigation(
+        request,
+        cancel,
+        Some(state.dhcp_monitor.clone()),
+        |progress| {
+            let _ = app.emit("investigation-progress", progress);
+        },
+    )
     .await
 }
 
@@ -182,12 +197,15 @@ pub fn run() {
             start_background_sampler(traffic.clone());
             let process_traffic = Arc::new(ProcessTrafficMonitor::new());
             let _etw_guard = start_process_traffic_monitor(process_traffic.clone());
+            let dhcp_monitor = DhcpMonitor::load_from_dir(data_dir.clone());
+            start_dhcp_listener(dhcp_monitor.clone());
             app.manage(AppState {
                 active_cancel: Mutex::new(None),
                 store_lock: Mutex::new(()),
                 data_dir,
                 traffic,
                 process_traffic,
+                dhcp_monitor,
             });
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();

@@ -488,6 +488,71 @@ export function DeviceDetailPanel({
               </div>
             )}
 
+            {(investigationResult.gateway_ptr ||
+              investigationResult.unicast_mdns ||
+              investigationResult.dhcp) && (
+              <div style={{ marginBottom: 10 }}>
+                <div className="dossier-subhead">MOBILE_AND_DHCP_IDENTITY</div>
+                <div className="proto-kv-grid">
+                  {investigationResult.gateway_ptr && (
+                    <>
+                      <span className="proto-k">GATEWAY_PTR</span>
+                      <span className="proto-v">{investigationResult.gateway_ptr}</span>
+                    </>
+                  )}
+                  {investigationResult.unicast_mdns?.hostname && (
+                    <>
+                      <span className="proto-k">UNICAST_MDNS</span>
+                      <span className="proto-v">{investigationResult.unicast_mdns.hostname}</span>
+                    </>
+                  )}
+                  {investigationResult.unicast_mdns?.friendly_name && (
+                    <>
+                      <span className="proto-k">DEVICE_NAME</span>
+                      <span className="proto-v">
+                        {investigationResult.unicast_mdns.friendly_name}
+                      </span>
+                    </>
+                  )}
+                  {investigationResult.unicast_mdns?.device_model && (
+                    <>
+                      <span className="proto-k">MODEL_ID</span>
+                      <span className="proto-v">{investigationResult.unicast_mdns.device_model}</span>
+                    </>
+                  )}
+                  {investigationResult.unicast_mdns?.os_guess && (
+                    <>
+                      <span className="proto-k">MDNS_OS</span>
+                      <span className="proto-v">{investigationResult.unicast_mdns.os_guess}</span>
+                    </>
+                  )}
+                  {investigationResult.dhcp?.hostname && (
+                    <>
+                      <span className="proto-k">DHCP_OPT12</span>
+                      <span className="proto-v">{investigationResult.dhcp.hostname}</span>
+                    </>
+                  )}
+                  {investigationResult.dhcp?.vendor_class && (
+                    <>
+                      <span className="proto-k">DHCP_OPT60</span>
+                      <span className="proto-v">{investigationResult.dhcp.vendor_class}</span>
+                    </>
+                  )}
+                  {investigationResult.dhcp?.device_guess && (
+                    <>
+                      <span className="proto-k">DHCP_GUESS</span>
+                      <span className="proto-v">
+                        {investigationResult.dhcp.device_guess}
+                        {investigationResult.dhcp.param_req_list.length > 0
+                          ? ` (PRL: ${investigationResult.dhcp.param_req_list.join(",")})`
+                          : ""}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
             {investigationResult.mac_lookup && (
               <div style={{ marginBottom: 10 }}>
                 <div className="dossier-subhead">ONLINE_MAC_REGISTRY</div>
@@ -973,6 +1038,36 @@ export function DeviceDetailPanel({
                   <span className="kv-key">SERIAL_NO</span>
                 </TuiTooltip>
                 <span className="kv-val">{device.upnp.serial_number}</span>
+              </>
+            )}
+            {device.unicast_mdns?.friendly_name && (
+              <>
+                <span className="kv-key">MDNS_NAME</span>
+                <span className="kv-val">{device.unicast_mdns.friendly_name}</span>
+              </>
+            )}
+            {device.unicast_mdns?.device_model && (
+              <>
+                <span className="kv-key">MDNS_MODEL</span>
+                <span className="kv-val">{device.unicast_mdns.device_model}</span>
+              </>
+            )}
+            {device.dhcp?.hostname && (
+              <>
+                <span className="kv-key">DHCP_HOST</span>
+                <span className="kv-val">{device.dhcp.hostname}</span>
+              </>
+            )}
+            {device.dhcp?.vendor_class && (
+              <>
+                <span className="kv-key">DHCP_VENDOR</span>
+                <span className="kv-val">{device.dhcp.vendor_class}</span>
+              </>
+            )}
+            {device.dhcp?.device_guess && (
+              <>
+                <span className="kv-key">DHCP_FINGERPRINT</span>
+                <span className="kv-val">{device.dhcp.device_guess}</span>
               </>
             )}
             {device.upnp?.server && (

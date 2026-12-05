@@ -1110,6 +1110,7 @@ echo\t7/udp\t0.01
                 port: 55111,
                 txt: Vec::new(),
             }],
+            gateway_ip: None,
         };
 
         let ctx = PortContext {
@@ -1162,6 +1163,7 @@ echo\t7/udp\t0.01
             upnp: None,
             netbios: None,
             mdns_services: Vec::new(),
+            gateway_ip: None,
         };
         let google_ctx = PortContext {
             vendor_lower: "google".into(),

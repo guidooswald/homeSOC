@@ -1,6 +1,7 @@
 pub mod arp;
 pub mod interfaces;
 pub mod mdns;
+pub mod mobile_id;
 pub mod netbios;
 pub mod oui;
 pub mod ports;
@@ -15,9 +16,10 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use tokio::sync::Semaphore;
 
+use crate::dhcp_sniffer::DhcpMonitor;
 use crate::models::{
-    DeviceInfo, MdnsService, NetbiosInfo, PortInfo, ScanProgress, ScanRequest, ScanResult,
-    SecurityFinding, TrustStatus, UpnpInfo,
+    DeviceInfo, DhcpFingerprint, MdnsService, NetbiosInfo, PortInfo, ScanProgress, ScanRequest,
+    ScanResult, SecurityFinding, TrustStatus, UnicastMdnsProbe, UpnpInfo,
 };
 use crate::store::InventoryStore;
 
@@ -209,8 +211,13 @@ pub fn infer_device_category(
         || signals.contains("_raop")
         || signals.contains("_companion-link")
         || has_port(62078)
+        || os_hint.is_some_and(|h| h.contains("iOS") || h.contains("iPadOS") || h.contains("Apple"))
     {
         return "Apple Device".to_string();
+    }
+
+    if os_hint.is_some_and(|h| h.contains("Android")) {
+        return "Mobile / Randomized".to_string();
     }
 
     if has_port(22) || has_port(2375) || has_port(2376) || signals.contains("raspberry") {
@@ -319,6 +326,7 @@ pub async fn run_network_scan<F>(
     request: ScanRequest,
     cancel: Arc<AtomicBool>,
     store: &mut InventoryStore,
+    dhcp_monitor: Option<Arc<DhcpMonitor>>,
     on_progress: F,
 ) -> Result<ScanResult, String>
 where
@@ -441,6 +449,7 @@ where
         let is_gateway = gateway_ip.is_some_and(|gw| gw == ip);
         let is_local_host = src_ip.is_some_and(|lip| lip == ip);
         let local_mac = request.local_mac.clone();
+        let dhcp_monitor = dhcp_monitor.clone();
         let completed_counter = completed_counter.clone();
         let progress_cb = progress_cb.clone();
 
@@ -467,15 +476,69 @@ where
                 tokio::join!(ping_fut, ptr_fut, nb_fut, ports_fut);
 
             let ping = ping_res.ok().flatten();
-            let hostname = ptr_res
+            let mut hostname = ptr_res
                 .ok()
                 .flatten()
                 .filter(|h| h != &ip.to_string() && !h.is_empty());
+            let mut mdns_hostname = mdns_hostname;
             let netbios = nb_res.ok().flatten();
 
             let latency_ms = ping.as_ref().map(|p| p.rtt_ms).or(arp_rtt);
             let ttl = ping.as_ref().map(|p| p.ttl);
-            let os_hint = ttl.map(|t| arp::infer_os_from_ttl(t).to_string());
+            let mut os_hint = ttl.map(|t| arp::infer_os_from_ttl(t).to_string());
+
+            let mut dhcp = None;
+            let mut unicast_mdns = None;
+
+            if !cancel_flag.load(Ordering::Relaxed)
+                && mobile_id::needs_mobile_identity_probe(
+                    is_gateway,
+                    is_randomized_mac,
+                    hostname.as_deref(),
+                    mdns_hostname.as_deref(),
+                    netbios.as_ref(),
+                    upnp.as_ref(),
+                    &open_ports,
+                    os_hint.as_deref(),
+                    ttl,
+                    &mdns_services,
+                )
+            {
+                let need_gw_ptr = hostname.is_none();
+                let (gw_ptr, umdns) = tokio::join!(
+                    async {
+                        if need_gw_ptr {
+                            if let Some(gw) = gateway_ip {
+                                mobile_id::query_gateway_ptr(gw, ip).await
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    },
+                    mobile_id::probe_unicast_mdns(ip)
+                );
+
+                dhcp = dhcp_monitor
+                    .as_ref()
+                    .and_then(|m| m.lookup(mac.as_deref(), Some(&ip.to_string())));
+
+                if hostname.is_none() {
+                    hostname = gw_ptr.or_else(|| dhcp.as_ref().and_then(|d| d.hostname.clone()));
+                }
+                if mdns_hostname.is_none() {
+                    mdns_hostname = umdns.as_ref().and_then(|u| u.hostname.clone());
+                }
+                if let Some(specific_os) = umdns
+                    .as_ref()
+                    .and_then(|u| u.os_guess.clone())
+                    .or_else(|| dhcp.as_ref().and_then(|d| d.os_guess.clone()))
+                {
+                    os_hint = Some(specific_os);
+                }
+                unicast_mdns = umdns;
+            }
 
             let done = completed_counter.fetch_add(1, Ordering::Relaxed) + 1;
             let pct = if hosts_found == 0 {
@@ -507,6 +570,8 @@ where
                 mdns_services,
                 upnp,
                 netbios,
+                dhcp,
+                unicast_mdns,
             }
         }));
     }
@@ -552,9 +617,15 @@ where
         let display_name = choose_display_name(
             custom_name.as_deref(),
             raw.upnp.as_ref(),
-            raw.mdns_hostname.as_deref(),
+            raw.mdns_hostname.as_deref().or_else(|| {
+                raw.unicast_mdns
+                    .as_ref()
+                    .and_then(|u| u.friendly_name.as_deref())
+            }),
             raw.netbios.as_ref(),
-            raw.hostname.as_deref(),
+            raw.hostname
+                .as_deref()
+                .or_else(|| raw.dhcp.as_ref().and_then(|d| d.hostname.as_deref())),
             raw.vendor.as_deref(),
             &ip_str,
         );
@@ -611,6 +682,8 @@ where
             mdns_services: raw.mdns_services,
             upnp: raw.upnp,
             netbios: raw.netbios,
+            dhcp: raw.dhcp,
+            unicast_mdns: raw.unicast_mdns,
             findings,
             trust_status,
             custom_name,
@@ -664,6 +737,8 @@ struct RawDiscoveredHost {
     mdns_services: Vec<MdnsService>,
     upnp: Option<UpnpInfo>,
     netbios: Option<NetbiosInfo>,
+    dhcp: Option<DhcpFingerprint>,
+    unicast_mdns: Option<UnicastMdnsProbe>,
 }
 
 #[cfg(test)]
@@ -741,7 +816,7 @@ mod tests {
             timeout_ms: Some(300),
         };
 
-        let result = run_network_scan(req, cancel, &mut store, |p| {
+        let result = run_network_scan(req, cancel, &mut store, None, |p| {
             println!("[{}% {}] {}", p.percent, p.stage, p.message);
         })
         .await

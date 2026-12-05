@@ -135,6 +135,10 @@ pub struct DeviceInfo {
     pub mdns_services: Vec<MdnsService>,
     pub upnp: Option<UpnpInfo>,
     pub netbios: Option<NetbiosInfo>,
+    #[serde(default)]
+    pub dhcp: Option<DhcpFingerprint>,
+    #[serde(default)]
+    pub unicast_mdns: Option<UnicastMdnsProbe>,
     pub findings: Vec<SecurityFinding>,
     pub trust_status: TrustStatus,
     pub custom_name: Option<String>,
@@ -302,6 +306,8 @@ pub struct DeepInvestigationRequest {
     pub netbios: Option<NetbiosInfo>,
     #[serde(default)]
     pub mdns_services: Vec<MdnsService>,
+    #[serde(default)]
+    pub gateway_ip: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -386,6 +392,27 @@ pub struct DeviceHypothesis {
     pub evidence: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DhcpFingerprint {
+    pub mac: String,
+    pub last_ip: Option<String>,
+    pub hostname: Option<String>,
+    pub vendor_class: Option<String>,
+    pub param_req_list: Vec<u8>,
+    pub os_guess: Option<String>,
+    pub device_guess: Option<String>,
+    pub last_seen: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UnicastMdnsProbe {
+    pub hostname: Option<String>,
+    pub device_model: Option<String>,
+    pub friendly_name: Option<String>,
+    pub os_guess: Option<String>,
+    pub txt_records: Vec<(String, String)>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PortInsight {
     pub port: u16,
@@ -426,6 +453,12 @@ pub struct DeepInvestigationResult {
     pub suggested_category: Option<String>,
     #[serde(default)]
     pub port_insights: Vec<PortInsight>,
+    #[serde(default)]
+    pub gateway_ptr: Option<String>,
+    #[serde(default)]
+    pub unicast_mdns: Option<UnicastMdnsProbe>,
+    #[serde(default)]
+    pub dhcp: Option<DhcpFingerprint>,
     pub findings: Vec<SecurityFinding>,
     pub probe_notes: Vec<String>,
 }

@@ -93,6 +93,25 @@ export interface SecurityFinding {
   detail: string;
 }
 
+export interface DhcpFingerprint {
+  mac: string;
+  last_ip: string | null;
+  hostname: string | null;
+  vendor_class: string | null;
+  param_req_list: number[];
+  os_guess: string | null;
+  device_guess: string | null;
+  last_seen: string;
+}
+
+export interface UnicastMdnsProbe {
+  hostname: string | null;
+  device_model: string | null;
+  friendly_name: string | null;
+  os_guess: string | null;
+  txt_records: [string, string][];
+}
+
 export interface DeviceInfo {
   id: string;
   ip: string;
@@ -112,6 +131,8 @@ export interface DeviceInfo {
   mdns_services: MdnsService[];
   upnp: UpnpInfo | null;
   netbios: NetbiosInfo | null;
+  dhcp?: DhcpFingerprint | null;
+  unicast_mdns?: UnicastMdnsProbe | null;
   findings: SecurityFinding[];
   trust_status: TrustStatus;
   custom_name: string | null;
@@ -263,6 +284,7 @@ export interface DeepInvestigationRequest {
   upnp?: UpnpInfo | null;
   netbios?: NetbiosInfo | null;
   mdns_services?: MdnsService[];
+  gateway_ip?: string | null;
 }
 
 export interface DeepInvestigationProgress {
@@ -376,6 +398,9 @@ export interface DeepInvestigationResult {
   hypotheses: DeviceHypothesis[];
   suggested_category: string | null;
   port_insights?: PortInsight[];
+  gateway_ptr?: string | null;
+  unicast_mdns?: UnicastMdnsProbe | null;
+  dhcp?: DhcpFingerprint | null;
   findings: SecurityFinding[];
   probe_notes: string[];
 }

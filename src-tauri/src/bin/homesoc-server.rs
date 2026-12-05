@@ -17,6 +17,7 @@ use tokio::sync::{broadcast, Mutex};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
+use homesoc_lib::dhcp_sniffer::{start_dhcp_listener, DhcpMonitor};
 use homesoc_lib::investigator;
 use homesoc_lib::models::{
     DeepInvestigationProgress, DeepInvestigationRequest, DeepInvestigationResult,
@@ -37,6 +38,7 @@ struct WebState {
     investigate_progress_tx: broadcast::Sender<DeepInvestigationProgress>,
     traffic: Arc<TrafficMonitor>,
     process_traffic: Arc<ProcessTrafficMonitor>,
+    dhcp_monitor: Arc<DhcpMonitor>,
 }
 
 struct ApiError {
@@ -106,9 +108,15 @@ async fn start_scan_handler(
         InventoryStore::load_from_dir(&state.data_dir).map_err(ApiError::internal)?;
 
     let tx = state.progress_tx.clone();
-    let result = scanner::run_network_scan(request, cancel_flag.clone(), &mut store, move |prog| {
-        let _ = tx.send(prog);
-    })
+    let result = scanner::run_network_scan(
+        request,
+        cancel_flag.clone(),
+        &mut store,
+        Some(state.dhcp_monitor.clone()),
+        move |prog| {
+            let _ = tx.send(prog);
+        },
+    )
     .await;
 
     let mut active = state.active_cancel.lock().await;
@@ -251,9 +259,14 @@ async fn start_deep_investigation_handler(
 ) -> Result<Json<DeepInvestigationResult>, ApiError> {
     let cancel = investigator::register_investigation_cancel(&request.device_id);
     let tx = state.investigate_progress_tx.clone();
-    let res = investigator::run_deep_investigation(request, cancel, |progress| {
-        let _ = tx.send(progress);
-    })
+    let res = investigator::run_deep_investigation(
+        request,
+        cancel,
+        Some(state.dhcp_monitor.clone()),
+        |progress| {
+            let _ = tx.send(progress);
+        },
+    )
     .await
     .map_err(ApiError::bad_request)?;
     Ok(Json(res))
@@ -296,6 +309,8 @@ async fn main() {
     start_background_sampler(traffic.clone());
     let process_traffic = Arc::new(ProcessTrafficMonitor::new());
     let _etw_guard = start_process_traffic_monitor(process_traffic.clone());
+    let dhcp_monitor = DhcpMonitor::load_from_dir(data_dir.clone());
+    start_dhcp_listener(dhcp_monitor.clone());
 
     let state = Arc::new(WebState {
         active_cancel: Mutex::new(None),
@@ -305,6 +320,7 @@ async fn main() {
         investigate_progress_tx,
         traffic,
         process_traffic: process_traffic.clone(),
+        dhcp_monitor,
     });
 
     let app = Router::new()
