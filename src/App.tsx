@@ -206,12 +206,12 @@ export function App() {
       return true;
     }
   });
-  const [inspectorWidth, setInspectorWidth] = useState<number>(() => {
+  const [lanInspectorWidth, setLanInspectorWidth] = useState<number>(() => {
     try {
-      const raw = Number(localStorage.getItem("homesoc.ui.inspectorWidth"));
-      return Number.isFinite(raw) && raw >= 280 && raw <= 1200 ? raw : 460;
+      const raw = Number(localStorage.getItem("homesoc.ui.lanInspectorWidth"));
+      return Number.isFinite(raw) && raw >= 260 && raw <= 1200 ? raw : 380;
     } catch {
-      return 460;
+      return 380;
     }
   });
   const [procInspectorWidth, setProcInspectorWidth] = useState<number>(() => {
@@ -346,11 +346,11 @@ export function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem("homesoc.ui.inspectorWidth", String(Math.round(inspectorWidth)));
+      localStorage.setItem("homesoc.ui.lanInspectorWidth", String(Math.round(lanInspectorWidth)));
     } catch {
       // Ignore storage errors
     }
-  }, [inspectorWidth]);
+  }, [lanInspectorWidth]);
 
   useEffect(() => {
     try {
@@ -381,10 +381,10 @@ export function App() {
           return;
         }
         const railWidth = railOpen ? 196 : 0;
-        const maxInspector = Math.max(280, rect.width - railWidth - 320);
+        const maxInspector = Math.max(260, rect.width - railWidth - 320);
         const nextWidth = rect.right - moveEvent.clientX;
-        const clamped = Math.min(maxInspector, Math.max(280, nextWidth));
-        setInspectorWidth(Math.round(clamped));
+        const clamped = Math.min(maxInspector, Math.max(260, nextWidth));
+        setLanInspectorWidth(Math.round(clamped));
       };
 
       const onUp = () => {
@@ -899,7 +899,7 @@ export function App() {
         <main
           ref={muxRef}
           className={`mux-grid ${railOpen ? "" : "rail-hidden"}`}
-          style={{ "--inspector-width": `${inspectorWidth}px` } as CSSProperties}
+          style={{ "--lan-inspector-width": `${lanInspectorWidth}px` } as CSSProperties}
         >
           {railOpen && (
             <TuiRail
@@ -939,7 +939,7 @@ export function App() {
             aria-orientation="vertical"
             title="Drag to resize HOST_MATRIX / NODE_INSPECTOR (double-click to reset)"
             onPointerDown={handleSplitterPointerDown}
-            onDoubleClick={() => setInspectorWidth(460)}
+            onDoubleClick={() => setLanInspectorWidth(380)}
           />
 
           <DeviceDetailPanel

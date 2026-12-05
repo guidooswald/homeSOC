@@ -511,7 +511,7 @@ export function ProcessTrafficView({
     <main
       ref={mainRef}
       className="mux-grid proc-mux-grid"
-      style={{ "--inspector-width": `${inspectorWidth}px` } as React.CSSProperties}
+      style={{ "--proc-inspector-width": `${inspectorWidth}px` } as React.CSSProperties}
     >
       <section className="pane matrix-pane">
         <div className="pane-header proc-pane-header">

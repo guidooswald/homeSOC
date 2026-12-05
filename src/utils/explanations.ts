@@ -673,7 +673,7 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
   },
   splitter: {
     title: "RESIZE PANES",
-    body: "Drag left or right to resize HOST_MATRIX and NODE_INSPECTOR. Double-click to reset to 460px.",
+    body: "Drag left or right to resize the matrix and inspector panes. Double-click to reset to default width.",
   },
   localStorePath: {
     title: "LOCAL JSON PERSISTENCE",

@@ -451,13 +451,13 @@ body,
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 196px minmax(300px, 1fr) 5px var(--inspector-width, 460px);
+  grid-template-columns: 196px minmax(300px, 1fr) 5px var(--lan-inspector-width, 380px);
   background: var(--bg-panel);
   gap: 0;
 }
 
 .mux-grid.rail-hidden {
-  grid-template-columns: minmax(300px, 1fr) 5px var(--inspector-width, 460px);
+  grid-template-columns: minmax(300px, 1fr) 5px var(--lan-inspector-width, 380px);
 }
 
 .mux-splitter {
@@ -1355,7 +1355,7 @@ body,
 }
 
 .proc-mux-grid {
-  grid-template-columns: minmax(360px, 1fr) 5px var(--inspector-width, 600px);
+  grid-template-columns: minmax(360px, 1fr) 5px var(--proc-inspector-width, 600px);
 }
 
 .proc-pane-header {
