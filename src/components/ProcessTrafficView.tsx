@@ -920,6 +920,10 @@ export function ProcessTrafficView({
                   const shortPath = proc.exe_path
                     ? abbreviatePathMiddle(proc.exe_path, 34)
                     : "System / protected image";
+                  const otherTcp = Math.max(
+                    0,
+                    proc.tcp_count - proc.established_count - proc.listen_count,
+                  );
                   return (
                     <tr
                       key={proc.pid}
@@ -968,24 +972,43 @@ export function ProcessTrafficView({
                       <td>
                         <ProcessSparkline proc={proc} windowSecs={windowSecs} />
                       </td>
-                      <td>
-                        <div className="port-chips">
-                          {proc.established_count > 0 && (
-                            <span className="port-chip proc-chip-est">
-                              EST:{proc.established_count}
+                      <td className="proc-sock-cell">
+                        <div className="proc-sock-stack">
+                          <div className="proc-sock-line">
+                            {proc.established_count > 0 || proc.listen_count > 0 ? (
+                              <>
+                                {proc.established_count > 0 && (
+                                  <span className="proc-sock-chip proc-chip-est">
+                                    EST:{proc.established_count}
+                                  </span>
+                                )}
+                                {proc.listen_count > 0 && (
+                                  <span className="proc-sock-chip proc-chip-listen">
+                                    LSN:{proc.listen_count}
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              <span
+                                className={`proc-sock-chip ${proc.tcp_count > 0 ? "" : "proc-chip-muted"}`}
+                              >
+                                TCP:{proc.tcp_count}
+                              </span>
+                            )}
+                          </div>
+                          <div className="proc-sock-line">
+                            <span
+                              className={`proc-sock-chip ${proc.udp_count > 0 ? "" : "proc-chip-muted"}`}
+                            >
+                              UDP:{proc.udp_count}
                             </span>
-                          )}
-                          {proc.listen_count > 0 && (
-                            <span className="port-chip proc-chip-listen">
-                              LSN:{proc.listen_count}
-                            </span>
-                          )}
-                          {proc.udp_count > 0 && (
-                            <span className="port-chip">UDP:{proc.udp_count}</span>
-                          )}
-                          {proc.tcp_count + proc.udp_count === 0 && (
-                            <span className="muted">0</span>
-                          )}
+                            {(proc.established_count > 0 || proc.listen_count > 0) &&
+                              otherTcp > 0 && (
+                                <span className="proc-sock-chip proc-chip-muted">
+                                  OTH:{otherTcp}
+                                </span>
+                              )}
+                          </div>
                         </div>
                       </td>
                     </tr>
