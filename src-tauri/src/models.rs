@@ -188,3 +188,28 @@ pub struct ImportInventoryResult {
     pub updated_count: usize,
     pub total_records: usize,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrafficSample {
+    pub ts_ms: i64,
+    pub rx_bps: u64,
+    pub tx_bps: u64,
+    pub rx_pps: u64,
+    pub tx_pps: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrafficSnapshot {
+    pub interface_name: String,
+    pub window_secs: u64,
+    pub current_rx_bps: u64,
+    pub current_tx_bps: u64,
+    pub current_rx_pps: u64,
+    pub current_tx_pps: u64,
+    pub peak_rx_bps: u64,
+    pub peak_tx_bps: u64,
+    pub total_rx_bytes: u64,
+    pub total_tx_bytes: u64,
+    pub link_speed_bps: Option<u64>,
+    pub samples: Vec<TrafficSample>,
+}

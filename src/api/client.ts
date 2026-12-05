@@ -9,6 +9,7 @@ import {
   ScanRequest,
   ScanResult,
   StoredDeviceRecord,
+  TrafficSnapshot,
 } from "../types/network";
 
 export type RuntimeMode = "tauri" | "web";
@@ -124,6 +125,22 @@ export async function importInventory(
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export async function getTrafficHistory(
+  interfaceName: string | null,
+  windowSecs: number
+): Promise<TrafficSnapshot> {
+  if (isTauri()) {
+    return invoke<TrafficSnapshot>("get_traffic_history", {
+      interfaceName,
+      windowSecs,
+    });
+  }
+  const params = new URLSearchParams();
+  if (interfaceName) params.set("interface", interfaceName);
+  params.set("window", String(windowSecs));
+  return apiRequest<TrafficSnapshot>(`/api/traffic?${params.toString()}`);
 }
 
 export async function subscribeScanProgress(

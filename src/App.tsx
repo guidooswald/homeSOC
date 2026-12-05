@@ -13,6 +13,7 @@ import {
   getLastScan,
   getRuntimeMode,
   getSavedInventory,
+  getTrafficHistory,
   importInventory,
   listInterfaces,
   startScan,
@@ -29,9 +30,12 @@ import {
   ScanRequest,
   ScanResult,
   StoredDeviceRecord,
+  TrafficSnapshot,
+  TrafficWindow,
   TrustStatus,
 } from "./types/network";
 import { HeaderBar, ProfileMode } from "./components/HeaderBar";
+import { TrafficChart } from "./components/TrafficChart";
 import { TuiRail } from "./components/TuiRail";
 import { DeviceTable, FilterKey, SortDir, SortKey } from "./components/DeviceTable";
 import { DeviceDetailPanel } from "./components/DeviceDetailPanel";
@@ -209,6 +213,73 @@ export function App() {
   });
   const [draggingSplit, setDraggingSplit] = useState(false);
   const muxRef = useRef<HTMLElement | null>(null);
+
+  const [trafficOpen, setTrafficOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("homesoc.ui.trafficOpen");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
+  const [trafficWindow, setTrafficWindow] = useState<TrafficWindow>(() => {
+    try {
+      const raw = Number(localStorage.getItem("homesoc.ui.trafficWindow"));
+      if (raw === 60 || raw === 300 || raw === 900 || raw === 1800 || raw === 3600) {
+        return raw;
+      }
+      return 300;
+    } catch {
+      return 300;
+    }
+  });
+  const [trafficScopeAll, setTrafficScopeAll] = useState(false);
+  const [trafficSnapshot, setTrafficSnapshot] = useState<TrafficSnapshot | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("homesoc.ui.trafficOpen", String(trafficOpen));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [trafficOpen]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("homesoc.ui.trafficWindow", String(trafficWindow));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [trafficWindow]);
+
+  const selectedIfaceName = useMemo(
+    () => interfaces.find((i) => i.id === selectedIfaceId)?.name ?? null,
+    [interfaces, selectedIfaceId]
+  );
+
+  useEffect(() => {
+    let active = true;
+    const ifaceParam = trafficScopeAll || !selectedIfaceName ? "ALL" : selectedIfaceName;
+
+    const poll = async () => {
+      try {
+        const snap = await getTrafficHistory(ifaceParam, trafficWindow);
+        if (active) setTrafficSnapshot(snap);
+      } catch {
+        // Ignore transient poll errors while backend starts
+      }
+    };
+
+    void poll();
+    const id = window.setInterval(() => {
+      void poll();
+    }, 1000);
+
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [selectedIfaceName, trafficScopeAll, trafficWindow]);
 
   useEffect(() => {
     try {
@@ -574,6 +645,12 @@ export function App() {
         return;
       }
 
+      if (e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        setTrafficOpen((prev) => !prev);
+        return;
+      }
+
       if (
         (e.key === "j" || e.key === "ArrowDown") &&
         filteredDevices.length > 0
@@ -714,6 +791,17 @@ export function App() {
         onCancelScan={handleCancelScan}
       />
 
+      <TrafficChart
+        snapshot={trafficSnapshot}
+        windowSecs={trafficWindow}
+        onWindowChange={setTrafficWindow}
+        scopeAll={trafficScopeAll}
+        onToggleScope={() => setTrafficScopeAll((prev) => !prev)}
+        selectedIfaceName={selectedIfaceName}
+        open={trafficOpen}
+        onToggleOpen={() => setTrafficOpen((prev) => !prev)}
+      />
+
       <main
         ref={muxRef}
         className={`mux-grid ${railOpen ? "" : "rail-hidden"}`}
@@ -780,7 +868,7 @@ export function App() {
         </div>
         <TuiTooltip {...FIELD_EXPLANATIONS.hotkeyLegend}>
           <div className="tui-status-right">
-            J/K NAV · / GREP · 1-6 VIEW · B RAIL · R RELOAD · ESC CLR
+            J/K NAV · / GREP · 1-6 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR
           </div>
         </TuiTooltip>
       </footer>

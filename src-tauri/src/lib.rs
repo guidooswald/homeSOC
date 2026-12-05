@@ -1,6 +1,7 @@
 pub mod models;
 pub mod scanner;
 pub mod store;
+pub mod traffic;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,14 +13,16 @@ use tokio::sync::Mutex;
 
 use crate::models::{
     DeviceMetaUpdate, ImportInventoryResult, InventoryInfo, NetworkInterface, ScanRequest,
-    ScanResult, StoredDeviceRecord,
+    ScanResult, StoredDeviceRecord, TrafficSnapshot,
 };
 use crate::store::InventoryStore;
+use crate::traffic::{start_background_sampler, TrafficMonitor};
 
 pub struct AppState {
     pub active_cancel: Mutex<Option<Arc<AtomicBool>>>,
     pub store_lock: Mutex<()>,
     pub data_dir: PathBuf,
+    pub traffic: Arc<TrafficMonitor>,
 }
 
 #[tauri::command]
@@ -119,6 +122,17 @@ async fn import_inventory(
     store.import_from_value(&payload)
 }
 
+#[tauri::command]
+async fn get_traffic_history(
+    state: State<'_, AppState>,
+    interface_name: Option<String>,
+    window_secs: u64,
+) -> Result<TrafficSnapshot, String> {
+    Ok(state
+        .traffic
+        .snapshot(interface_name.as_deref(), window_secs))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[allow(deprecated)]
 pub fn run() {
@@ -130,10 +144,13 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| PathBuf::from("."));
+            let traffic = Arc::new(TrafficMonitor::new());
+            start_background_sampler(traffic.clone());
             app.manage(AppState {
                 active_cancel: Mutex::new(None),
                 store_lock: Mutex::new(()),
                 data_dir,
+                traffic,
             });
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -157,6 +174,7 @@ pub fn run() {
             get_inventory_info,
             get_last_scan,
             import_inventory,
+            get_traffic_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeSOC Tauri application");

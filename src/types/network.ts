@@ -169,3 +169,28 @@ export interface HomeSocExportBundle {
   inventory: StoredDeviceRecord[];
   scan_devices: DeviceInfo[];
 }
+
+export type TrafficWindow = 60 | 300 | 900 | 1800 | 3600;
+
+export interface TrafficSample {
+  ts_ms: number;
+  rx_bps: number;
+  tx_bps: number;
+  rx_pps: number;
+  tx_pps: number;
+}
+
+export interface TrafficSnapshot {
+  interface_name: string;
+  window_secs: number;
+  current_rx_bps: number;
+  current_tx_bps: number;
+  current_rx_pps: number;
+  current_tx_pps: number;
+  peak_rx_bps: number;
+  peak_tx_bps: number;
+  total_rx_bytes: number;
+  total_tx_bytes: number;
+  link_speed_bps: number | null;
+  samples: TrafficSample[];
+}

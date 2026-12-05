@@ -4,13 +4,14 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::Utc;
+use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::{broadcast, Mutex};
 use tokio_stream::wrappers::BroadcastStream;
@@ -18,16 +19,18 @@ use tokio_stream::StreamExt;
 
 use homesoc_lib::models::{
     DeviceMetaUpdate, ImportInventoryResult, InventoryInfo, NetworkInterface, ScanProgress,
-    ScanRequest, ScanResult, StoredDeviceRecord,
+    ScanRequest, ScanResult, StoredDeviceRecord, TrafficSnapshot,
 };
 use homesoc_lib::scanner;
 use homesoc_lib::store::InventoryStore;
+use homesoc_lib::traffic::{start_background_sampler, TrafficMonitor};
 
 struct WebState {
     active_cancel: Mutex<Option<Arc<AtomicBool>>>,
     store_lock: Mutex<()>,
     data_dir: PathBuf,
     progress_tx: broadcast::Sender<ScanProgress>,
+    traffic: Arc<TrafficMonitor>,
 }
 
 struct ApiError {
@@ -198,6 +201,24 @@ async fn import_inventory_handler(
     Ok(Json(res))
 }
 
+#[derive(Deserialize)]
+struct TrafficQuery {
+    interface: Option<String>,
+    window: Option<u64>,
+}
+
+async fn get_traffic_handler(
+    State(state): State<Arc<WebState>>,
+    Query(query): Query<TrafficQuery>,
+) -> Json<TrafficSnapshot> {
+    let window_secs = query.window.unwrap_or(300);
+    Json(
+        state
+            .traffic
+            .snapshot(query.interface.as_deref(), window_secs),
+    )
+}
+
 #[allow(deprecated)]
 #[tokio::main]
 async fn main() {
@@ -210,12 +231,15 @@ async fn main() {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let data_dir = resolve_data_dir();
     let (progress_tx, _) = broadcast::channel::<ScanProgress>(128);
+    let traffic = Arc::new(TrafficMonitor::new());
+    start_background_sampler(traffic.clone());
 
     let state = Arc::new(WebState {
         active_cancel: Mutex::new(None),
         store_lock: Mutex::new(()),
         data_dir: data_dir.clone(),
         progress_tx,
+        traffic,
     });
 
     let app = Router::new()
@@ -229,6 +253,7 @@ async fn main() {
         .route("/api/inventory", get(get_inventory_handler))
         .route("/api/inventory/info", get(get_inventory_info_handler))
         .route("/api/inventory/import", post(import_inventory_handler))
+        .route("/api/traffic", get(get_traffic_handler))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(addr)

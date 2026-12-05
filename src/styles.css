@@ -1175,3 +1175,120 @@ body,
   line-height: 1.35;
   white-space: normal;
 }
+
+/* Live Network Traffic Strip */
+.traffic-pane {
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.traffic-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 10px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.traffic-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.traffic-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+.traffic-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 11.5px;
+}
+
+.traffic-in {
+  color: var(--safe);
+  font-weight: 700;
+}
+
+.traffic-out {
+  color: var(--accent-bright);
+  font-weight: 700;
+}
+
+.traffic-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.traffic-win-group {
+  display: inline-flex;
+  align-items: center;
+}
+
+.traffic-win-btn {
+  height: 21px;
+  padding: 0 7px;
+  border: 1px solid var(--border-subtle);
+  margin-left: -1px;
+  background: var(--bg-root);
+  color: var(--text-secondary);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.traffic-win-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  z-index: 1;
+}
+
+.traffic-win-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #11100e;
+  z-index: 2;
+}
+
+.traffic-chart-wrap {
+  position: relative;
+  height: 112px;
+  background: var(--bg-root);
+  padding: 4px 10px 4px;
+}
+
+.traffic-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.traffic-hover-readout {
+  position: absolute;
+  top: 6px;
+  right: 14px;
+  padding: 2px 8px;
+  background: rgba(20, 18, 15, 0.92);
+  border: 1px solid var(--border-strong);
+  font-size: 10.5px;
+  color: var(--text-primary);
+  pointer-events: none;
+  display: flex;
+  gap: 10px;
+}

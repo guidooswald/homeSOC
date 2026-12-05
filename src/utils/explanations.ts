@@ -681,6 +681,26 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
   },
   hotkeyLegend: {
     title: "TERMINAL KEYBOARD SHORTCUTS",
-    body: "J/K or Arrow keys move selection · / focuses grep search · 1-6 switches view filters · B toggles left rail · R reloads saved JSON · Esc clears.",
+    body: "J/K or Arrow keys move selection · / focuses grep search · 1-6 switches view filters · B toggles left rail · T toggles live traffic chart · R reloads saved JSON · Esc clears.",
+  },
+  liveTraffic: {
+    title: "LIVE NETWORK TRAFFIC MONITOR",
+    body: "1-second Windows GetIfTable2 interface byte/packet counter sampler with an in-memory 1-hour ring buffer.",
+  },
+  trafficIn: {
+    title: "INBOUND TRAFFIC (RX)",
+    body: "Incoming bytes/sec received by the selected adapter (or all hardware NICs combined) plus cumulative bytes over the chosen history window.",
+  },
+  trafficOut: {
+    title: "OUTBOUND TRAFFIC (TX)",
+    body: "Outgoing bytes/sec transmitted from this machine plus peak and cumulative outbound volume in the selected window.",
+  },
+  trafficWindow: {
+    title: "TRAFFIC HISTORY WINDOW",
+    body: "Select how far back the chart displays: 1m, 5m (default), 15m, 30m, or 1h. History accumulates continuously while HomeSOC runs.",
+  },
+  trafficScope: {
+    title: "TRAFFIC INTERFACE SCOPE",
+    body: "Toggle between the currently selected adapter in --iface and an aggregate across all active hardware NICs.",
   },
 };
