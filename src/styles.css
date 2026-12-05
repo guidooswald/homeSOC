@@ -1129,6 +1129,7 @@ body,
 .tip-anchor-block {
   display: block;
   width: 100%;
+  min-width: 0;
 }
 
 .tip-underline {
@@ -1141,7 +1142,7 @@ body,
   z-index: 10000;
   pointer-events: none;
   width: max-content;
-  max-width: 340px;
+  max-width: 440px;
   background: #14120f;
   border: 1px solid var(--accent);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.82);
@@ -1164,7 +1165,8 @@ body,
   color: var(--text-primary);
   font-size: 11.5px;
   line-height: 1.45;
-  white-space: normal;
+  white-space: pre-line;
+  word-break: break-word;
 }
 
 .tui-tooltip-note {
@@ -1403,13 +1405,72 @@ body,
   color: var(--warn);
 }
 
+.proc-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.proc-col-cursor {
+  width: 18px;
+}
+
+.proc-col-process {
+  width: auto;
+}
+
+.proc-col-5m {
+  width: 108px;
+}
+
+.proc-col-live {
+  width: 84px;
+}
+
+.proc-col-history {
+  width: 124px;
+}
+
+.proc-col-sockets {
+  width: 92px;
+}
+
+.proc-table th,
 .proc-table td {
+  padding: 6px 6px;
   vertical-align: middle;
 }
 
+.proc-cell-inner {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.proc-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.proc-title-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.proc-path-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
 .proc-sparkline-box {
-  width: 156px;
-  height: 28px;
+  width: 100%;
+  max-width: 112px;
+  height: 26px;
   background: var(--bg-root);
   border: 1px solid var(--border-subtle);
   overflow: hidden;

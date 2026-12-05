@@ -59,6 +59,78 @@ function formatEndpoint(addr: string | null, port: number | null): string {
   return a.includes(":") ? `[${a}]:${p}` : `${a}:${p}`;
 }
 
+function abbreviatePathMiddle(fullPath: string, maxLen = 34): string {
+  if (fullPath.length <= maxLen) return fullPath;
+  const lastSlash = Math.max(fullPath.lastIndexOf("\\"), fullPath.lastIndexOf("/"));
+  if (lastSlash > 0) {
+    const tail = fullPath.slice(lastSlash); // keeps leading "\" + exe filename
+    const headBudget = maxLen - tail.length - 3;
+    if (headBudget >= 6) {
+      return `${fullPath.slice(0, headBudget)}...${tail}`;
+    }
+  }
+  const keepStart = Math.max(6, Math.floor((maxLen - 3) * 0.45));
+  const keepEnd = Math.max(6, maxLen - 3 - keepStart);
+  return `${fullPath.slice(0, keepStart)}...${fullPath.slice(-keepEnd)}`;
+}
+
+function formatProcessTooltip(
+  proc: ProcessTrafficInfo,
+  windowSecs: TrafficWindow
+): { title: string; body: string; note: string } {
+  const winLbl = windowLabel(windowSecs);
+  const body = [
+    `STATUS: ${proc.alive ? "RUNNING" : "EXITED"}`,
+    `PATH: ${proc.exe_path ?? "System / protected image"}`,
+    `5M TOTAL: ${formatBytes(proc.total_5m_bytes)} (IN ${formatBytes(proc.total_5m_rx_bytes)} / OUT ${formatBytes(proc.total_5m_tx_bytes)})`,
+    `LIVE: IN ${formatRate(proc.current_rx_bps)} · OUT ${formatRate(proc.current_tx_bps)}`,
+    `PEAK (${winLbl}): IN ${formatRate(proc.peak_rx_bps)} · OUT ${formatRate(proc.peak_tx_bps)}`,
+    `SOCKETS: TCP ${proc.tcp_count} (EST ${proc.established_count}, LSN ${proc.listen_count}) · UDP ${proc.udp_count}`,
+  ].join("\n");
+
+  const remotes: string[] = [];
+  const seen = new Set<string>();
+  for (const c of proc.connections) {
+    if (c.remote_addr) {
+      const ep = formatEndpoint(c.remote_addr, c.remote_port);
+      if (!seen.has(ep)) {
+        seen.add(ep);
+        remotes.push(ep);
+      }
+    }
+  }
+
+  let note = "No active sockets";
+  if (remotes.length > 0) {
+    const shown = remotes.slice(0, 3).join(", ");
+    note =
+      remotes.length > 3
+        ? `Remotes: ${shown} (+${remotes.length - 3} more)`
+        : `Remotes: ${shown}`;
+  } else if (proc.listen_count > 0 || proc.udp_count > 0) {
+    const locals: string[] = [];
+    const seenLocal = new Set<string>();
+    for (const c of proc.connections) {
+      const ep = `${c.protocol}:${c.local_port}`;
+      if (!seenLocal.has(ep)) {
+        seenLocal.add(ep);
+        locals.push(ep);
+      }
+    }
+    const shown = locals.slice(0, 3).join(", ");
+    note =
+      locals.length > 3
+        ? `Listening/bound: ${shown} (+${locals.length - 3} more)`
+        : `Listening/bound: ${shown}`;
+  }
+
+  return {
+    title: `${proc.name} (PID ${proc.pid})`,
+    body,
+    note,
+  };
+}
+
 interface ChartPoint {
   x: number;
   yRx: number;
@@ -624,6 +696,14 @@ export function ProcessTrafficView({
         ) : (
           <div className="table-scroll">
             <table className="device-table proc-table">
+              <colgroup>
+                <col className="proc-col-cursor" />
+                <col className="proc-col-process" />
+                <col className="proc-col-5m" />
+                <col className="proc-col-live" />
+                <col className="proc-col-history" />
+                <col className="proc-col-sockets" />
+              </colgroup>
               <thead>
                 <tr>
                   <th className="cursor-cell" aria-label="Cursor" />
@@ -681,6 +761,10 @@ export function ProcessTrafficView({
               <tbody>
                 {filteredProcs.map((proc) => {
                   const selected = selectedProc?.pid === proc.pid;
+                  const tip = formatProcessTooltip(proc, windowSecs);
+                  const shortPath = proc.exe_path
+                    ? abbreviatePathMiddle(proc.exe_path, 34)
+                    : "System / protected image";
                   return (
                     <tr
                       key={proc.pid}
@@ -689,14 +773,25 @@ export function ProcessTrafficView({
                     >
                       <td className="cursor-cell">{selected ? ">" : ""}</td>
                       <td>
-                        <div className="device-name-cell">
-                          <span className="device-title">{proc.name}</span>
-                          <span className="tag">PID:{proc.pid}</span>
-                          {!proc.alive && <span className="tag tag-warn">EXITED</span>}
-                        </div>
-                        <div className="device-subline truncate">
-                          {proc.exe_path || "System / protected image"}
-                        </div>
+                        <TuiTooltip
+                          block
+                          title={tip.title}
+                          body={tip.body}
+                          note={tip.note}
+                        >
+                          <div className="proc-cell-inner">
+                            <div className="proc-name-row">
+                              <span className="device-title proc-title-truncate">
+                                {proc.name}
+                              </span>
+                              <span className="tag">PID:{proc.pid}</span>
+                              {!proc.alive && <span className="tag tag-warn">EXITED</span>}
+                            </div>
+                            <div className="device-subline proc-path-line">
+                              {shortPath}
+                            </div>
+                          </div>
+                        </TuiTooltip>
                       </td>
                       <td className="text-right">
                         <div className="mono-strong amber">
