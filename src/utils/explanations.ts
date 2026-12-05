@@ -736,4 +736,9 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     title: "ACTIVE TCP/UDP SOCKETS",
     body: "Current open TCP connections (ESTABLISHED / LISTEN / other states) and bound UDP endpoints owned by this PID.",
   },
+  procExcludeLocal: {
+    title: "FILTER INTERNAL / LOCAL TRAFFIC",
+    body: "Exclude loopback (127.0.0.0/8, ::1) and traffic/sockets targeting this machine's own local IP addresses (e.g. local dev servers, HomeSOC Web UI polling, localhost IPC).",
+    note: "Applies retroactively across the buffered history charts, 5m totals, and socket list.",
+  },
 };

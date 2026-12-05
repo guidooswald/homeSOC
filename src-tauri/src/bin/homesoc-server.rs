@@ -225,6 +225,7 @@ async fn get_traffic_handler(
 #[derive(Deserialize)]
 struct ProcessTrafficQuery {
     window: Option<u64>,
+    exclude_local: Option<bool>,
 }
 
 async fn get_process_traffic_handler(
@@ -232,7 +233,8 @@ async fn get_process_traffic_handler(
     Query(query): Query<ProcessTrafficQuery>,
 ) -> Json<ProcessTrafficSnapshot> {
     let window_secs = query.window.unwrap_or(300);
-    Json(state.process_traffic.snapshot(window_secs))
+    let exclude_local = query.exclude_local.unwrap_or(false);
+    Json(state.process_traffic.snapshot(window_secs, exclude_local))
 }
 
 #[allow(deprecated)]

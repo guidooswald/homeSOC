@@ -250,6 +250,13 @@ export function App() {
 
   const [activeView, setActiveView] = useState<ActiveView>("lan");
   const [processWindow, setProcessWindow] = useState<TrafficWindow>(300);
+  const [procExcludeLocal, setProcExcludeLocal] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("homesoc.ui.procExcludeLocal") === "true";
+    } catch {
+      return false;
+    }
+  });
   const [processSnapshot, setProcessSnapshot] = useState<ProcessTrafficSnapshot | null>(null);
   const [processError, setProcessError] = useState<string | null>(null);
 
@@ -304,10 +311,18 @@ export function App() {
   }, [selectedIfaceName, trafficScopeAll, trafficWindow]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem("homesoc.ui.procExcludeLocal", String(procExcludeLocal));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [procExcludeLocal]);
+
+  useEffect(() => {
     let active = true;
     const pollProcs = async () => {
       try {
-        const snap = await getProcessTraffic(processWindow);
+        const snap = await getProcessTraffic(processWindow, procExcludeLocal);
         if (active) {
           setProcessSnapshot(snap);
           setProcessError(null);
@@ -334,7 +349,7 @@ export function App() {
       active = false;
       window.clearInterval(id);
     };
-  }, [activeView, processWindow]);
+  }, [activeView, processWindow, procExcludeLocal]);
 
   useEffect(() => {
     try {
@@ -889,6 +904,8 @@ export function App() {
           error={processError}
           windowSecs={processWindow}
           onWindowChange={setProcessWindow}
+          excludeLocal={procExcludeLocal}
+          onToggleExcludeLocal={() => setProcExcludeLocal((prev) => !prev)}
           devices={devices}
           inspectorWidth={procInspectorWidth}
           draggingSplit={draggingSplit}

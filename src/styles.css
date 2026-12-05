@@ -535,6 +535,18 @@ body,
   background: var(--bg-hover);
 }
 
+.pane-toggle-btn.pane-toggle-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #11100e;
+}
+
+.pane-toggle-btn.pane-toggle-active:hover {
+  background: var(--accent-bright);
+  border-color: var(--accent-bright);
+  color: #11100e;
+}
+
 .pane-header-meta {
   color: var(--text-secondary);
   font-weight: 400;

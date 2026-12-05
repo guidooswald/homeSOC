@@ -140,8 +140,11 @@ async fn get_traffic_history(
 async fn get_process_traffic(
     state: State<'_, AppState>,
     window_secs: u64,
+    exclude_local: Option<bool>,
 ) -> Result<ProcessTrafficSnapshot, String> {
-    Ok(state.process_traffic.snapshot(window_secs))
+    Ok(state
+        .process_traffic
+        .snapshot(window_secs, exclude_local.unwrap_or(false)))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

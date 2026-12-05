@@ -455,6 +455,8 @@ interface ProcessTrafficViewProps {
   error: string | null;
   windowSecs: TrafficWindow;
   onWindowChange: (win: TrafficWindow) => void;
+  excludeLocal: boolean;
+  onToggleExcludeLocal: () => void;
   devices: DeviceInfo[];
   inspectorWidth: number;
   draggingSplit: boolean;
@@ -468,6 +470,8 @@ export function ProcessTrafficView({
   error,
   windowSecs,
   onWindowChange,
+  excludeLocal,
+  onToggleExcludeLocal,
   devices,
   inspectorWidth,
   draggingSplit,
@@ -604,6 +608,17 @@ export function ProcessTrafficView({
           </div>
 
           <div className="traffic-controls">
+            <TuiTooltip {...FIELD_EXPLANATIONS.procExcludeLocal}>
+              <button
+                type="button"
+                className={`pane-toggle-btn ${excludeLocal ? "pane-toggle-active" : ""}`}
+                onClick={onToggleExcludeLocal}
+                aria-pressed={excludeLocal}
+              >
+                [NO_LOCAL: {excludeLocal ? "ON" : "OFF"}]
+              </button>
+            </TuiTooltip>
+
             <TuiTooltip {...FIELD_EXPLANATIONS.procEtwStatus}>
               <span
                 className={

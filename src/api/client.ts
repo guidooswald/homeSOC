@@ -145,15 +145,21 @@ export async function getTrafficHistory(
 }
 
 export async function getProcessTraffic(
-  windowSecs: number
+  windowSecs: number,
+  excludeLocal = false
 ): Promise<ProcessTrafficSnapshot> {
   if (isTauri()) {
     return invoke<ProcessTrafficSnapshot>("get_process_traffic", {
       windowSecs,
+      excludeLocal,
     });
   }
+  const params = new URLSearchParams({
+    window: String(windowSecs),
+    exclude_local: String(excludeLocal),
+  });
   return apiRequest<ProcessTrafficSnapshot>(
-    `/api/processes/traffic?window=${encodeURIComponent(String(windowSecs))}`
+    `/api/processes/traffic?${params.toString()}`
   );
 }
 

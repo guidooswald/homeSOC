@@ -1,8 +1,8 @@
 use std::cmp::Reverse;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -56,6 +56,21 @@ pub enum AfdDirection {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrafficLocality {
+    External,
+    Local,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AfdTrafficDelta {
+    pub pid: u32,
+    pub rx: u64,
+    pub tx: u64,
+    pub locality: TrafficLocality,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AfdParsedEvent {
     pub direction: AfdDirection,
     pub enter_exit: u32,
@@ -64,13 +79,65 @@ pub struct AfdParsedEvent {
     pub length: u32,
     pub status: u32,
     pub is_buffered: bool,
+    pub remote_ip: Option<IpAddr>,
+    pub accept_endpoint: Option<u64>,
+}
+
+pub fn normalize_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(v6)),
+        other => other,
+    }
+}
+
+pub fn is_local_host_ip(ip: IpAddr, local_ips: &HashSet<IpAddr>) -> bool {
+    let norm = normalize_ip(ip);
+    norm.is_loopback() || norm.is_unspecified() || local_ips.contains(&norm)
+}
+
+fn is_loopback_addr_str(addr: &str) -> bool {
+    addr.parse::<IpAddr>()
+        .is_ok_and(|ip| normalize_ip(ip).is_loopback())
+}
+
+pub fn collect_local_host_ips() -> HashSet<IpAddr> {
+    let mut set = HashSet::new();
+    set.insert(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    set.insert(IpAddr::V6(Ipv6Addr::LOCALHOST));
+    if let Ok(adapters) = ipconfig::get_adapters() {
+        for adapter in adapters {
+            for &ip in adapter.ip_addresses() {
+                let norm = normalize_ip(ip);
+                if !norm.is_unspecified() {
+                    set.insert(norm);
+                }
+            }
+        }
+    }
+    set
+}
+
+pub fn parse_sockaddr_ip(buf: &[u8]) -> Option<IpAddr> {
+    if buf.len() < 8 {
+        return None;
+    }
+    let family = u16::from_le_bytes([buf[0], buf[1]]);
+    if family == AF_INET {
+        Some(IpAddr::V4(Ipv4Addr::new(buf[4], buf[5], buf[6], buf[7])))
+    } else if family == AF_INET6 && buf.len() >= 24 {
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&buf[8..24]);
+        Some(IpAddr::V6(Ipv6Addr::from(bytes)))
+    } else {
+        None
+    }
 }
 
 pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<AfdParsedEvent> {
     let direction = match event_id {
         1003 | 1005 | 1007 | 1011 | 1013 => AfdDirection::Tx,
         1004 | 1006 | 1009 | 1012 | 1015 => AfdDirection::Rx,
-        1000 | 1017 | 1018 | 1020 | 1021 | 1029 | 1030 => AfdDirection::ContextOnly,
+        1000 | 1017 | 1018 | 1020 | 1021 | 1024 | 1027 | 1029 | 1030 => AfdDirection::ContextOnly,
         _ => return None,
     };
 
@@ -83,6 +150,23 @@ pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<
     let endpoint = u64::from_le_bytes(user_data[16..24].try_into().ok()?);
 
     if direction == AfdDirection::ContextOnly {
+        let mut remote_ip = None;
+        let mut accept_endpoint = None;
+        if matches!(event_id, 1018 | 1021 | 1024 | 1027) && user_data.len() >= 48 {
+            let addr_len = u32::from_le_bytes(user_data[40..44].try_into().ok()?) as usize;
+            let addr_end = 44usize.saturating_add(addr_len).min(user_data.len());
+            if addr_end >= 52 {
+                remote_ip = parse_sockaddr_ip(&user_data[44..addr_end]);
+            }
+            if matches!(event_id, 1024 | 1027) && addr_end + 8 <= user_data.len() {
+                let ep = u64::from_le_bytes(
+                    user_data[addr_end..addr_end + 8].try_into().ok()?,
+                );
+                if ep != 0 {
+                    accept_endpoint = Some(ep);
+                }
+            }
+        }
         return Some(AfdParsedEvent {
             direction,
             enter_exit,
@@ -91,6 +175,8 @@ pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<
             length: 0,
             status: 0,
             is_buffered: false,
+            remote_ip,
+            accept_endpoint,
         });
     }
 
@@ -101,6 +187,15 @@ pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<
     let length = u32::from_le_bytes(user_data[36..40].try_into().ok()?);
     let status = u32::from_le_bytes(user_data[40..44].try_into().ok()?);
 
+    let mut remote_ip = None;
+    if matches!(event_id, 1007 | 1009 | 1013 | 1015) && user_data.len() >= 52 {
+        let addr_len = u32::from_le_bytes(user_data[44..48].try_into().ok()?) as usize;
+        let addr_end = 48usize.saturating_add(addr_len).min(user_data.len());
+        if addr_end >= 56 {
+            remote_ip = parse_sockaddr_ip(&user_data[48..addr_end]);
+        }
+    }
+
     Some(AfdParsedEvent {
         direction,
         enter_exit,
@@ -109,6 +204,8 @@ pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<
         length,
         status,
         is_buffered: (keyword & AFD_KW_BUFFERED) != 0,
+        remote_ip,
+        accept_endpoint: None,
     })
 }
 
@@ -116,6 +213,7 @@ pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<
 pub struct EtwEndpointTracker {
     eprocess_to_pid: HashMap<u64, u32>,
     endpoint_to_pid: HashMap<u64, u32>,
+    endpoint_is_local: HashMap<u64, bool>,
 }
 
 impl EtwEndpointTracker {
@@ -125,7 +223,8 @@ impl EtwEndpointTracker {
         keyword: u64,
         header_pid: u32,
         user_data: &[u8],
-    ) -> Option<(u32, u64, u64)> {
+        local_ips: &HashSet<IpAddr>,
+    ) -> Option<AfdTrafficDelta> {
         let ev = parse_afd_event(event_id, keyword, user_data)?;
 
         let valid_header_pid = header_pid != 0 && header_pid != u32::MAX;
@@ -142,9 +241,22 @@ impl EtwEndpointTracker {
             if ev.endpoint != 0 {
                 self.endpoint_to_pid.insert(ev.endpoint, header_pid);
             }
+            if let Some(acc_ep) = ev.accept_endpoint {
+                self.endpoint_to_pid.insert(acc_ep, header_pid);
+            }
         }
 
         if ev.direction == AfdDirection::ContextOnly {
+            let target_ep = ev.accept_endpoint.unwrap_or(ev.endpoint);
+            if target_ep != 0 {
+                if let Some(ip) = ev.remote_ip {
+                    if self.endpoint_is_local.len() >= MAX_ENDPOINT_MAP_LEN {
+                        self.endpoint_is_local.clear();
+                    }
+                    self.endpoint_is_local
+                        .insert(target_ep, is_local_host_ip(ip, local_ips));
+                }
+            }
             return None;
         }
 
@@ -166,12 +278,59 @@ impl EtwEndpointTracker {
             return None;
         }
 
+        let locality = if let Some(ip) = ev.remote_ip {
+            if is_local_host_ip(ip, local_ips) {
+                TrafficLocality::Local
+            } else {
+                TrafficLocality::External
+            }
+        } else if let Some(&is_loc) = self.endpoint_is_local.get(&ev.endpoint) {
+            if is_loc {
+                TrafficLocality::Local
+            } else {
+                TrafficLocality::External
+            }
+        } else {
+            TrafficLocality::Unknown
+        };
+
         let bytes = ev.length as u64;
         match ev.direction {
-            AfdDirection::Rx => Some((resolved_pid, bytes, 0)),
-            AfdDirection::Tx => Some((resolved_pid, 0, bytes)),
+            AfdDirection::Rx => Some(AfdTrafficDelta {
+                pid: resolved_pid,
+                rx: bytes,
+                tx: 0,
+                locality,
+            }),
+            AfdDirection::Tx => Some(AfdTrafficDelta {
+                pid: resolved_pid,
+                rx: 0,
+                tx: bytes,
+                locality,
+            }),
             AfdDirection::ContextOnly => None,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PendingTraffic {
+    pub ext_rx: u64,
+    pub ext_tx: u64,
+    pub local_rx: u64,
+    pub local_tx: u64,
+    pub unk_rx: u64,
+    pub unk_tx: u64,
+}
+
+impl PendingTraffic {
+    fn is_non_zero(&self) -> bool {
+        self.ext_rx > 0
+            || self.ext_tx > 0
+            || self.local_rx > 0
+            || self.local_tx > 0
+            || self.unk_rx > 0
+            || self.unk_tx > 0
     }
 }
 
@@ -180,6 +339,8 @@ struct ProcessStoredSample {
     ts_ms: i64,
     rx_bytes: u64,
     tx_bytes: u64,
+    ext_rx_bytes: u64,
+    ext_tx_bytes: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -199,8 +360,9 @@ struct MonitorInner {
     etw_active: bool,
     etw_status: Option<String>,
     session_handle: u64,
+    local_ips: HashSet<IpAddr>,
     tracker: EtwEndpointTracker,
-    pending_bytes: HashMap<u32, (u64, u64)>,
+    pending_bytes: HashMap<u32, PendingTraffic>,
     processes: HashMap<u32, ProcessRecordState>,
 }
 
@@ -211,17 +373,28 @@ pub struct ProcessTrafficMonitor {
 
 impl ProcessTrafficMonitor {
     pub fn new() -> Self {
+        Self::with_local_ips(collect_local_host_ips())
+    }
+
+    pub fn with_local_ips(local_ips: HashSet<IpAddr>) -> Self {
         Self {
             inner: Mutex::new(MonitorInner {
                 started_at: Instant::now(),
                 etw_active: false,
                 etw_status: Some("Initializing per-process network capture...".to_string()),
                 session_handle: 0,
+                local_ips,
                 tracker: EtwEndpointTracker::default(),
                 pending_bytes: HashMap::new(),
                 processes: HashMap::new(),
             }),
             stop_requested: AtomicBool::new(false),
+        }
+    }
+
+    pub fn set_local_ips(&self, local_ips: HashSet<IpAddr>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.local_ips = local_ips;
         }
     }
 
@@ -243,18 +416,33 @@ impl ProcessTrafficMonitor {
         let Ok(mut guard) = self.inner.lock() else {
             return;
         };
-        if let Some((pid, rx, tx)) =
+        let local_ips = &guard.local_ips as *const HashSet<IpAddr>;
+        // `local_ips` is disjoint from `guard.tracker` and `guard.pending_bytes`.
+        let delta = unsafe {
             guard
                 .tracker
-                .process_record(event_id, keyword, header_pid, user_data)
-        {
-            let entry = guard.pending_bytes.entry(pid).or_insert((0, 0));
-            entry.0 = entry.0.saturating_add(rx);
-            entry.1 = entry.1.saturating_add(tx);
+                .process_record(event_id, keyword, header_pid, user_data, &*local_ips)
+        };
+        if let Some(d) = delta {
+            let entry = guard.pending_bytes.entry(d.pid).or_default();
+            match d.locality {
+                TrafficLocality::External => {
+                    entry.ext_rx = entry.ext_rx.saturating_add(d.rx);
+                    entry.ext_tx = entry.ext_tx.saturating_add(d.tx);
+                }
+                TrafficLocality::Local => {
+                    entry.local_rx = entry.local_rx.saturating_add(d.rx);
+                    entry.local_tx = entry.local_tx.saturating_add(d.tx);
+                }
+                TrafficLocality::Unknown => {
+                    entry.unk_rx = entry.unk_rx.saturating_add(d.rx);
+                    entry.unk_tx = entry.unk_tx.saturating_add(d.tx);
+                }
+            }
         }
     }
 
-    pub fn drain_pending_bytes(&self) -> HashMap<u32, (u64, u64)> {
+    pub fn drain_pending_bytes(&self) -> HashMap<u32, PendingTraffic> {
         let Ok(mut guard) = self.inner.lock() else {
             return HashMap::new();
         };
@@ -264,7 +452,7 @@ impl ProcessTrafficMonitor {
     pub fn record_tick(
         &self,
         now_ms: i64,
-        pending: HashMap<u32, (u64, u64)>,
+        pending: HashMap<u32, PendingTraffic>,
         live_procs: &HashMap<u32, String>,
         mut live_sockets: HashMap<u32, Vec<ProcessConnection>>,
     ) {
@@ -300,8 +488,6 @@ impl ProcessTrafficMonitor {
             }
         }
 
-        // Collect PIDs that still need an exe path lookup before dropping lock?
-        // Calling OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) takes ~microseconds once per PID.
         for rec in guard.processes.values_mut() {
             let is_live = live_procs.contains_key(&rec.pid);
             rec.alive = is_live;
@@ -313,8 +499,8 @@ impl ProcessTrafficMonitor {
         }
 
         // Attribute any pending traffic for short-lived processes that already exited before the tick
-        for (&pid, &(rx, tx)) in &pending {
-            if (rx > 0 || tx > 0) && !guard.processes.contains_key(&pid) {
+        for (&pid, p) in &pending {
+            if p.is_non_zero() && !guard.processes.contains_key(&pid) {
                 let fallback_name = live_procs
                     .get(&pid)
                     .cloned()
@@ -340,8 +526,29 @@ impl ProcessTrafficMonitor {
             }
         }
 
+        let local_ips = guard.local_ips.clone();
+
         for rec in guard.processes.values_mut() {
-            let (rx_bytes, tx_bytes) = pending.get(&rec.pid).copied().unwrap_or((0, 0));
+            let p = pending.get(&rec.pid).copied().unwrap_or_default();
+            let unk_is_local = if p.unk_rx > 0 || p.unk_tx > 0 {
+                process_connections_all_local(&rec.connections, &local_ips)
+            } else {
+                false
+            };
+
+            let (ext_rx_bytes, ext_tx_bytes) = if unk_is_local {
+                (p.ext_rx, p.ext_tx)
+            } else {
+                (
+                    p.ext_rx.saturating_add(p.unk_rx),
+                    p.ext_tx.saturating_add(p.unk_tx),
+                )
+            };
+            let local_rx_total = p.local_rx.saturating_add(if unk_is_local { p.unk_rx } else { 0 });
+            let local_tx_total = p.local_tx.saturating_add(if unk_is_local { p.unk_tx } else { 0 });
+            let rx_bytes = ext_rx_bytes.saturating_add(local_rx_total);
+            let tx_bytes = ext_tx_bytes.saturating_add(local_tx_total);
+
             let has_sockets = !rec.connections.is_empty();
             let had_history = !rec.history.is_empty();
 
@@ -350,6 +557,8 @@ impl ProcessTrafficMonitor {
                     ts_ms: now_ms,
                     rx_bytes,
                     tx_bytes,
+                    ext_rx_bytes,
+                    ext_tx_bytes,
                 });
             }
 
@@ -373,13 +582,18 @@ impl ProcessTrafficMonitor {
         });
     }
 
-    pub fn snapshot(&self, window_secs: u64) -> ProcessTrafficSnapshot {
+    pub fn snapshot(&self, window_secs: u64, exclude_local: bool) -> ProcessTrafficSnapshot {
         let clamped_window = window_secs.clamp(60, 3600);
         let now_ms = Utc::now().timestamp_millis();
-        self.snapshot_at(now_ms, clamped_window)
+        self.snapshot_at(now_ms, clamped_window, exclude_local)
     }
 
-    pub fn snapshot_at(&self, now_ms: i64, window_secs: u64) -> ProcessTrafficSnapshot {
+    pub fn snapshot_at(
+        &self,
+        now_ms: i64,
+        window_secs: u64,
+        exclude_local: bool,
+    ) -> ProcessTrafficSnapshot {
         let clamped_window = window_secs.clamp(60, 3600);
         let cutoff_win = now_ms - (clamped_window as i64 * 1000);
         let cutoff_5m = now_ms - FIVE_MIN_MS;
@@ -413,21 +627,41 @@ impl ProcessTrafficMonitor {
             let mut peak_tx_bps = 0u64;
 
             for s in &rec.history {
+                let (rx, tx) = if exclude_local {
+                    (s.ext_rx_bytes, s.ext_tx_bytes)
+                } else {
+                    (s.rx_bytes, s.tx_bytes)
+                };
                 if s.ts_ms >= cutoff_5m {
-                    sum_5m_rx = sum_5m_rx.saturating_add(s.rx_bytes);
-                    sum_5m_tx = sum_5m_tx.saturating_add(s.tx_bytes);
+                    sum_5m_rx = sum_5m_rx.saturating_add(rx);
+                    sum_5m_tx = sum_5m_tx.saturating_add(tx);
                 }
                 if s.ts_ms >= cutoff_win {
-                    sum_win_rx = sum_win_rx.saturating_add(s.rx_bytes);
-                    sum_win_tx = sum_win_tx.saturating_add(s.tx_bytes);
-                    peak_rx_bps = peak_rx_bps.max(s.rx_bytes);
-                    peak_tx_bps = peak_tx_bps.max(s.tx_bytes);
+                    sum_win_rx = sum_win_rx.saturating_add(rx);
+                    sum_win_tx = sum_win_tx.saturating_add(tx);
+                    peak_rx_bps = peak_rx_bps.max(rx);
+                    peak_tx_bps = peak_tx_bps.max(tx);
                 }
             }
 
+            let filtered_conns: Vec<ProcessConnection> = if exclude_local {
+                rec.connections
+                    .iter()
+                    .filter(|c| !is_connection_local(c, &guard.local_ips))
+                    .take(MAX_CONNECTIONS_PER_PROC)
+                    .cloned()
+                    .collect()
+            } else {
+                rec.connections
+                    .iter()
+                    .take(MAX_CONNECTIONS_PER_PROC)
+                    .cloned()
+                    .collect()
+            };
+
             let total_5m_bytes = sum_5m_rx.saturating_add(sum_5m_tx);
             let window_total_bytes = sum_win_rx.saturating_add(sum_win_tx);
-            let has_sockets = !rec.connections.is_empty();
+            let has_sockets = !filtered_conns.is_empty();
 
             if !(rec.alive && has_sockets) && window_total_bytes == 0 && total_5m_bytes == 0 {
                 continue;
@@ -437,7 +671,13 @@ impl ProcessTrafficMonitor {
                 .history
                 .back()
                 .filter(|last| (now_ms - last.ts_ms) <= 2_500)
-                .map(|last| (last.rx_bytes, last.tx_bytes))
+                .map(|last| {
+                    if exclude_local {
+                        (last.ext_rx_bytes, last.ext_tx_bytes)
+                    } else {
+                        (last.rx_bytes, last.tx_bytes)
+                    }
+                })
                 .unwrap_or((0, 0));
 
             total_rx_bps = total_rx_bps.saturating_add(current_rx_bps);
@@ -449,7 +689,7 @@ impl ProcessTrafficMonitor {
             let mut udp_count = 0usize;
             let mut established_count = 0usize;
             let mut listen_count = 0usize;
-            for c in &rec.connections {
+            for c in &filtered_conns {
                 if c.protocol == "TCP" {
                     tcp_count += 1;
                     if c.state == "ESTABLISHED" {
@@ -462,15 +702,13 @@ impl ProcessTrafficMonitor {
                 }
             }
 
-            let samples =
-                build_sparkline_buckets(&rec.history, cutoff_win, now_ms, SPARKLINE_BUCKETS);
-
-            let connections = rec
-                .connections
-                .iter()
-                .take(MAX_CONNECTIONS_PER_PROC)
-                .cloned()
-                .collect();
+            let samples = build_sparkline_buckets(
+                &rec.history,
+                cutoff_win,
+                now_ms,
+                SPARKLINE_BUCKETS,
+                exclude_local,
+            );
 
             out_procs.push(ProcessTrafficInfo {
                 pid: rec.pid,
@@ -491,7 +729,7 @@ impl ProcessTrafficMonitor {
                 udp_count,
                 established_count,
                 listen_count,
-                connections,
+                connections: filtered_conns,
                 samples,
             });
         }
@@ -554,11 +792,32 @@ impl Drop for ProcessTrafficGuard {
     }
 }
 
+fn is_connection_local(conn: &ProcessConnection, local_ips: &HashSet<IpAddr>) -> bool {
+    if let Some(ref remote_addr) = conn.remote_addr {
+        if let Ok(ip) = remote_addr.parse::<IpAddr>() {
+            return is_local_host_ip(ip, local_ips);
+        }
+        return false;
+    }
+    is_loopback_addr_str(&conn.local_addr)
+}
+
+fn process_connections_all_local(
+    conns: &[ProcessConnection],
+    local_ips: &HashSet<IpAddr>,
+) -> bool {
+    if conns.is_empty() {
+        return false;
+    }
+    conns.iter().all(|c| is_connection_local(c, local_ips))
+}
+
 fn build_sparkline_buckets(
     history: &VecDeque<ProcessStoredSample>,
     cutoff_ms: i64,
     now_ms: i64,
     buckets: usize,
+    exclude_local: bool,
 ) -> Vec<ProcessTrafficSample> {
     let in_win: Vec<&ProcessStoredSample> =
         history.iter().filter(|s| s.ts_ms >= cutoff_ms).collect();
@@ -566,13 +825,24 @@ fn build_sparkline_buckets(
         return Vec::new();
     }
 
+    let pick = |s: &ProcessStoredSample| -> (u64, u64) {
+        if exclude_local {
+            (s.ext_rx_bytes, s.ext_tx_bytes)
+        } else {
+            (s.rx_bytes, s.tx_bytes)
+        }
+    };
+
     if in_win.len() <= buckets {
         return in_win
             .into_iter()
-            .map(|s| ProcessTrafficSample {
-                ts_ms: s.ts_ms,
-                rx_bps: s.rx_bytes,
-                tx_bps: s.tx_bytes,
+            .map(|s| {
+                let (rx_bps, tx_bps) = pick(s);
+                ProcessTrafficSample {
+                    ts_ms: s.ts_ms,
+                    rx_bps,
+                    tx_bps,
+                }
             })
             .collect();
     }
@@ -585,9 +855,10 @@ fn build_sparkline_buckets(
     for s in in_win {
         let ratio = ((s.ts_ms - cutoff_ms) as f64 / span).clamp(0.0, 0.999999);
         let idx = ((ratio * buckets as f64) as usize).min(buckets - 1);
+        let (rx, tx) = pick(s);
         bucket_has_data[idx] = true;
-        bucket_max_rx[idx] = bucket_max_rx[idx].max(s.rx_bytes);
-        bucket_max_tx[idx] = bucket_max_tx[idx].max(s.tx_bytes);
+        bucket_max_rx[idx] = bucket_max_rx[idx].max(rx);
+        bucket_max_tx[idx] = bucket_max_tx[idx].max(tx);
     }
 
     let bucket_ms = span / buckets as f64;
@@ -1013,19 +1284,30 @@ pub fn start_process_traffic_monitor(monitor: Arc<ProcessTrafficMonitor>) -> Pro
     let sampler_monitor = monitor.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
+        let mut tick_count: u64 = 0;
         loop {
             interval.tick().await;
             if sampler_monitor.stop_requested.load(Ordering::Relaxed) {
                 break;
             }
+            tick_count = tick_count.wrapping_add(1);
+            let refresh_local_ips = tick_count % 30 == 1;
             let pending = sampler_monitor.drain_pending_bytes();
-            if let Ok((live_procs, live_sockets)) = tokio::task::spawn_blocking(|| {
+            if let Ok((live_procs, live_sockets, refreshed_ips)) = tokio::task::spawn_blocking(move || {
                 let procs = enumerate_processes();
                 let sockets = enumerate_active_sockets();
-                (procs, sockets)
+                let ips = if refresh_local_ips {
+                    Some(collect_local_host_ips())
+                } else {
+                    None
+                };
+                (procs, sockets, ips)
             })
             .await
             {
+                if let Some(ips) = refreshed_ips {
+                    sampler_monitor.set_local_ips(ips);
+                }
                 let now_ms = Utc::now().timestamp_millis();
                 sampler_monitor.record_tick(now_ms, pending, &live_procs, live_sockets);
             }
@@ -1057,44 +1339,227 @@ mod tests {
         buf
     }
 
+    fn build_sockaddr_v4(ip: [u8; 4], port: u16) -> Vec<u8> {
+        let mut sa = vec![0u8; 16];
+        sa[0..2].copy_from_slice(&2u16.to_le_bytes()); // AF_INET
+        sa[2..4].copy_from_slice(&port.to_be_bytes());
+        sa[4..8].copy_from_slice(&ip);
+        sa
+    }
+
+    fn build_afd_connect_with_addr(
+        eprocess: u64,
+        endpoint: u64,
+        sockaddr: &[u8],
+    ) -> Vec<u8> {
+        let mut buf = vec![0u8; 44 + sockaddr.len()];
+        buf[8..16].copy_from_slice(&eprocess.to_le_bytes());
+        buf[16..24].copy_from_slice(&endpoint.to_le_bytes());
+        buf[40..44].copy_from_slice(&(sockaddr.len() as u32).to_le_bytes());
+        buf[44..44 + sockaddr.len()].copy_from_slice(sockaddr);
+        buf
+    }
+
+    fn build_afd_accept_with_addr(
+        eprocess: u64,
+        listen_endpoint: u64,
+        accept_endpoint: u64,
+        sockaddr: &[u8],
+    ) -> Vec<u8> {
+        let mut buf = vec![0u8; 44 + sockaddr.len() + 8];
+        buf[8..16].copy_from_slice(&eprocess.to_le_bytes());
+        buf[16..24].copy_from_slice(&listen_endpoint.to_le_bytes());
+        buf[40..44].copy_from_slice(&(sockaddr.len() as u32).to_le_bytes());
+        buf[44..44 + sockaddr.len()].copy_from_slice(sockaddr);
+        buf[44 + sockaddr.len()..52 + sockaddr.len()]
+            .copy_from_slice(&accept_endpoint.to_le_bytes());
+        buf
+    }
+
+    fn build_afd_sendto_with_addr(
+        enter_exit: u32,
+        eprocess: u64,
+        endpoint: u64,
+        length: u32,
+        sockaddr: &[u8],
+    ) -> Vec<u8> {
+        let mut buf = vec![0u8; 48 + sockaddr.len()];
+        buf[0..4].copy_from_slice(&enter_exit.to_le_bytes());
+        buf[8..16].copy_from_slice(&eprocess.to_le_bytes());
+        buf[16..24].copy_from_slice(&endpoint.to_le_bytes());
+        buf[36..40].copy_from_slice(&length.to_le_bytes());
+        buf[44..48].copy_from_slice(&(sockaddr.len() as u32).to_le_bytes());
+        buf[48..48 + sockaddr.len()].copy_from_slice(sockaddr);
+        buf
+    }
+
     #[test]
     fn afd_parser_counts_only_non_buffered_exit_and_maps_eprocess_pid() {
         let mut tracker = EtwEndpointTracker::default();
+        let local_ips = HashSet::from([IpAddr::V4(Ipv4Addr::LOCALHOST)]);
         let eproc = 0xFFFF_9081_36A6_40C0u64;
         let endp = 0xFFFF_908F_C83E_B050u64;
 
         // Enter TX (1003) on PID 4242 establishes eprocess/endpoint -> 4242, emits no bytes
         let enter_tx = build_afd_user_data(0, 1, eproc, endp, 1200, 0);
         assert_eq!(
-            tracker.process_record(1003, 0x16, 4242, &enter_tx),
+            tracker.process_record(1003, 0x16, 4242, &enter_tx, &local_ips),
             None
         );
 
         // Exit TX (1003) on worker thread (header_pid = 0) attributes 1200 TX bytes to 4242
         let exit_tx = build_afd_user_data(1, 2, eproc, endp, 1200, 0);
         assert_eq!(
-            tracker.process_record(1003, 0x16, 0, &exit_tx),
-            Some((4242, 0, 1200))
+            tracker.process_record(1003, 0x16, 0, &exit_tx, &local_ips),
+            Some(AfdTrafficDelta {
+                pid: 4242,
+                rx: 0,
+                tx: 1200,
+                locality: TrafficLocality::Unknown,
+            })
         );
 
         // Duplicate buffered event (keyword 0x26 = AFD_KW_BUFFERED | FASTPATH/WINSOCK) is ignored
-        assert_eq!(tracker.process_record(1003, 0x26, 4242, &exit_tx), None);
+        assert_eq!(
+            tracker.process_record(1003, 0x26, 4242, &exit_tx, &local_ips),
+            None
+        );
 
         // Non-zero status event is ignored
         let err_rx = build_afd_user_data(1, 3, eproc, endp, 512, 0xC000_020C);
-        assert_eq!(tracker.process_record(1004, 0x16, 4242, &err_rx), None);
+        assert_eq!(
+            tracker.process_record(1004, 0x16, 4242, &err_rx, &local_ips),
+            None
+        );
 
         // Successful RX completion (1012 AfdReceiveMessage) attributes RX bytes to 4242
         let exit_rx = build_afd_user_data(1, 4, eproc, endp, 4096, 0);
         assert_eq!(
-            tracker.process_record(1012, 0x16, 0, &exit_rx),
-            Some((4242, 4096, 0))
+            tracker.process_record(1012, 0x16, 0, &exit_rx, &local_ips),
+            Some(AfdTrafficDelta {
+                pid: 4242,
+                rx: 4096,
+                tx: 0,
+                locality: TrafficLocality::Unknown,
+            })
         );
     }
 
     #[test]
+    fn afd_with_address_classifies_local_vs_external_traffic() {
+        let mut local_ips = HashSet::new();
+        local_ips.insert(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        local_ips.insert(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 240)));
+
+        let monitor = ProcessTrafficMonitor::with_local_ips(local_ips);
+        monitor.set_etw_state(true, None, 0);
+
+        let eproc_web = 0x1111u64;
+        let ep_loopback = 0xAAA1u64;
+        let ep_wan = 0xAAA2u64;
+        let ep_listen = 0xBBB1u64;
+        let ep_accept = 0xBBB2u64;
+        let ep_udp = 0xCCC1u64;
+
+        // 1018 ConnectWithAddress: pid 10 connects to 127.0.0.1 (local) and 8.8.8.8 (external)
+        let conn_local = build_afd_connect_with_addr(
+            eproc_web,
+            ep_loopback,
+            &build_sockaddr_v4([127, 0, 0, 1], 1421),
+        );
+        let conn_wan = build_afd_connect_with_addr(
+            eproc_web,
+            ep_wan,
+            &build_sockaddr_v4([8, 8, 8, 8], 443),
+        );
+        monitor.handle_etw_event(1018, 0x04, 10, &conn_local);
+        monitor.handle_etw_event(1018, 0x04, 10, &conn_wan);
+
+        // Send 5000 bytes to 127.0.0.1 and 1200 bytes to 8.8.8.8 on pid 10
+        monitor.handle_etw_event(1003, 0x16, 10, &build_afd_user_data(1, 1, eproc_web, ep_loopback, 5000, 0));
+        monitor.handle_etw_event(1003, 0x16, 10, &build_afd_user_data(1, 2, eproc_web, ep_wan, 1200, 0));
+
+        // 1024 AcceptWithAddress: pid 20 accepts local NIC IP 192.168.1.240 on accept_endpoint
+        let acc_local = build_afd_accept_with_addr(
+            0x2222,
+            ep_listen,
+            ep_accept,
+            &build_sockaddr_v4([192, 168, 1, 240], 50000),
+        );
+        monitor.handle_etw_event(1024, 0x04, 20, &acc_local);
+        monitor.handle_etw_event(1004, 0x16, 20, &build_afd_user_data(1, 3, 0x2222, ep_accept, 8000, 0));
+
+        // 1007 SendToWithAddress on pid 10: 300 bytes loopback + 700 bytes external
+        let udp_loc = build_afd_sendto_with_addr(1, eproc_web, ep_udp, 300, &build_sockaddr_v4([127, 0, 0, 1], 5353));
+        let udp_ext = build_afd_sendto_with_addr(1, eproc_web, ep_udp, 700, &build_sockaddr_v4([1, 1, 1, 1], 53));
+        monitor.handle_etw_event(1007, 0x15, 10, &udp_loc);
+        monitor.handle_etw_event(1007, 0x15, 10, &udp_ext);
+
+        let pending = monitor.drain_pending_bytes();
+        let now_ms = 1_700_000_000_000i64;
+        let mut live_procs = HashMap::new();
+        live_procs.insert(10, "browser.exe".to_string());
+        live_procs.insert(20, "local_srv.exe".to_string());
+
+        let mut sockets = HashMap::new();
+        sockets.insert(
+            10,
+            vec![
+                ProcessConnection {
+                    protocol: "TCP".to_string(),
+                    local_addr: "192.168.1.240".to_string(),
+                    local_port: 51000,
+                    remote_addr: Some("8.8.8.8".to_string()),
+                    remote_port: Some(443),
+                    state: "ESTABLISHED".to_string(),
+                },
+                ProcessConnection {
+                    protocol: "TCP".to_string(),
+                    local_addr: "127.0.0.1".to_string(),
+                    local_port: 51001,
+                    remote_addr: Some("127.0.0.1".to_string()),
+                    remote_port: Some(1421),
+                    state: "ESTABLISHED".to_string(),
+                },
+            ],
+        );
+        sockets.insert(
+            20,
+            vec![ProcessConnection {
+                protocol: "TCP".to_string(),
+                local_addr: "127.0.0.1".to_string(),
+                local_port: 1421,
+                remote_addr: None,
+                remote_port: None,
+                state: "LISTEN".to_string(),
+            }],
+        );
+
+        monitor.record_tick(now_ms, pending, &live_procs, sockets);
+
+        // Unfiltered snapshot sees both local and external totals + all processes
+        let snap_all = monitor.snapshot_at(now_ms, 300, false);
+        assert_eq!(snap_all.processes.len(), 2);
+        let p20 = snap_all.processes.iter().find(|p| p.pid == 20).unwrap();
+        assert_eq!(p20.total_5m_bytes, 8000);
+        let p10 = snap_all.processes.iter().find(|p| p.pid == 10).unwrap();
+        assert_eq!(p10.total_5m_tx_bytes, 5000 + 1200 + 300 + 700);
+        assert_eq!(p10.connections.len(), 2);
+
+        // Filtered snapshot (exclude_local = true) drops pid 20 and local bytes/sockets from pid 10
+        let snap_ext = monitor.snapshot_at(now_ms, 300, true);
+        assert_eq!(snap_ext.processes.len(), 1);
+        assert_eq!(snap_ext.processes[0].pid, 10);
+        assert_eq!(snap_ext.processes[0].total_5m_tx_bytes, 1200 + 700);
+        assert_eq!(snap_ext.processes[0].connections.len(), 1);
+        assert_eq!(snap_ext.processes[0].connections[0].remote_addr.as_deref(), Some("8.8.8.8"));
+    }
+
+    #[test]
     fn aggregates_5m_totals_sorts_top_consumers_and_downsamples() {
-        let monitor = ProcessTrafficMonitor::new();
+        let monitor = ProcessTrafficMonitor::with_local_ips(HashSet::from([IpAddr::V4(
+            Ipv4Addr::LOCALHOST,
+        )]));
         monitor.set_etw_state(true, None, 0);
 
         let now_ms = 1_700_000_900_000i64;
@@ -1109,11 +1574,25 @@ mod tests {
             let mut pending = HashMap::new();
             // beta.exe had high traffic 8 minutes ago, zero in last 5 minutes
             if sec >= 400 {
-                pending.insert(202, (50_000, 50_000));
+                pending.insert(
+                    202,
+                    PendingTraffic {
+                        ext_rx: 50_000,
+                        ext_tx: 50_000,
+                        ..Default::default()
+                    },
+                );
             }
             // alpha.exe had steady traffic in the last 5 minutes
             if sec < 300 {
-                pending.insert(101, (2_000, 1_000));
+                pending.insert(
+                    101,
+                    PendingTraffic {
+                        ext_rx: 2_000,
+                        ext_tx: 1_000,
+                        ..Default::default()
+                    },
+                );
             }
             let mut sockets = HashMap::new();
             if sec == 0 {
@@ -1132,7 +1611,7 @@ mod tests {
             monitor.record_tick(ts, pending, &live_procs, sockets);
         }
 
-        let snap_15m = monitor.snapshot_at(now_ms, 900);
+        let snap_15m = monitor.snapshot_at(now_ms, 900, false);
         assert_eq!(snap_15m.processes.len(), 3);
         // Default sort is 5m traffic DESC -> alpha.exe must be first ahead of beta.exe (0 in last 5m)
         assert_eq!(snap_15m.processes[0].name, "alpha.exe");
