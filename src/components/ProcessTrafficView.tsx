@@ -732,6 +732,53 @@ export function ProcessTrafficView({
           </div>
 
           <div className="traffic-controls">
+            <TuiTooltip {...FIELD_EXPLANATIONS.procEtwStatus}>
+              <span
+                className={
+                  snapshot?.etw_active ? "proc-etw-badge proc-etw-live" : "proc-etw-badge proc-etw-warn"
+                }
+              >
+                {snapshot?.etw_active ? "[ETW:LIVE]" : "[ETW:SOCKETS_ONLY]"}
+              </span>
+            </TuiTooltip>
+
+            <div className="traffic-win-group">
+              {WINDOW_OPTIONS.map((opt) => (
+                <button
+                  key={opt.secs}
+                  type="button"
+                  className={`traffic-win-btn ${windowSecs === opt.secs ? "active" : ""}`}
+                  onClick={() => onWindowChange(opt.secs)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="matrix-grep-bar proc-filter-bar">
+          <div className="proc-grep-box">
+            <span className="grep-prefix">&gt;</span>
+            <input
+              ref={searchInputRef}
+              className="grep-input"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="grep pid, exe, ip, :port..."
+            />
+            {search && (
+              <button
+                className="btn btn-sm"
+                type="button"
+                onClick={() => setSearch("")}
+              >
+                [CLR]
+              </button>
+            )}
+          </div>
+
+          <div className="proc-filter-controls">
             <TuiTooltip {...FIELD_EXPLANATIONS.procExcludeLocal}>
               <div className="traffic-win-group" role="group" aria-label="Traffic scope filter">
                 {(
@@ -755,16 +802,6 @@ export function ProcessTrafficView({
               </div>
             </TuiTooltip>
 
-            <TuiTooltip {...FIELD_EXPLANATIONS.procEtwStatus}>
-              <span
-                className={
-                  snapshot?.etw_active ? "proc-etw-badge proc-etw-live" : "proc-etw-badge proc-etw-warn"
-                }
-              >
-                {snapshot?.etw_active ? "[ETW:LIVE]" : "[ETW:SOCKETS_ONLY]"}
-              </span>
-            </TuiTooltip>
-
             <div className="traffic-win-group">
               {(["all", "active", "established", "listening"] as ProcFilterKey[]).map(
                 (f) => (
@@ -785,40 +822,7 @@ export function ProcessTrafficView({
                 )
               )}
             </div>
-
-            <div className="traffic-win-group">
-              {WINDOW_OPTIONS.map((opt) => (
-                <button
-                  key={opt.secs}
-                  type="button"
-                  className={`traffic-win-btn ${windowSecs === opt.secs ? "active" : ""}`}
-                  onClick={() => onWindowChange(opt.secs)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
           </div>
-        </div>
-
-        <div className="matrix-grep-bar">
-          <span className="grep-prefix">&gt;</span>
-          <input
-            ref={searchInputRef}
-            className="grep-input"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="grep pid, process.exe, path, remote ip, :port..."
-          />
-          {search && (
-            <button
-              className="btn btn-sm"
-              type="button"
-              onClick={() => setSearch("")}
-            >
-              [CLR]
-            </button>
-          )}
         </div>
 
         {error && (

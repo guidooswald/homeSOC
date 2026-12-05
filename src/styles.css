@@ -1408,6 +1408,42 @@ body,
   flex-wrap: wrap;
 }
 
+.proc-filter-bar {
+  padding: 3px 10px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.proc-grep-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 170px;
+  max-width: 280px;
+  min-width: 130px;
+  padding: 0 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+}
+
+.proc-grep-box:focus-within {
+  border-color: var(--accent);
+}
+
+.proc-grep-box .grep-input {
+  height: 21px;
+  font-size: 11.5px;
+  min-width: 0;
+}
+
+.proc-filter-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .proc-totals-inline {
   display: inline-flex;
   align-items: center;
