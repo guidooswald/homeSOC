@@ -1512,8 +1512,21 @@ body,
   padding: 4px 6px;
 }
 
+.proc-detail-scroll {
+  min-height: 0;
+}
+
+.proc-sockets-card {
+  flex: 1 1 auto;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .proc-conn-wrap {
-  max-height: 360px;
+  flex: 1 1 0;
+  min-height: 120px;
   overflow: auto;
   border: 1px solid var(--border-subtle);
 }

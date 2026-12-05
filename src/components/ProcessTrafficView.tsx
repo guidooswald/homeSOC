@@ -879,7 +879,7 @@ export function ProcessTrafficView({
             <p>Click a local process row on the left to inspect its traffic history and sockets.</p>
           </div>
         ) : (
-          <div className="detail-scroll">
+          <div className="detail-scroll proc-detail-scroll">
             <div className="detail-header">
               <div>
                 <div className="detail-title">{selectedProc.name}</div>
@@ -932,7 +932,7 @@ export function ProcessTrafficView({
               </div>
             </div>
 
-            <div className="section-card">
+            <div className="section-card proc-sockets-card">
               <div className="section-title">
                 <span>ACTIVE SOCKETS ({selectedProc.connections.length})</span>
                 <span className="muted">
