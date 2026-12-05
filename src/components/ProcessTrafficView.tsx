@@ -803,24 +803,24 @@ export function ProcessTrafficView({
             </TuiTooltip>
 
             <div className="traffic-win-group">
-              {(["all", "active", "established", "listening"] as ProcFilterKey[]).map(
-                (f) => (
+              {(
+                [
+                  ["all", "ALL", FIELD_EXPLANATIONS.procFilterAll],
+                  ["active", "IO>0", FIELD_EXPLANATIONS.procFilterActive],
+                  ["established", "ESTAB", FIELD_EXPLANATIONS.procFilterEstab],
+                  ["listening", "LISTEN", FIELD_EXPLANATIONS.procFilterListen],
+                ] as [ProcFilterKey, string, typeof FIELD_EXPLANATIONS.procFilterAll][]
+              ).map(([f, label, tip]) => (
+                <TuiTooltip key={f} {...tip}>
                   <button
-                    key={f}
                     type="button"
                     className={`traffic-win-btn ${filter === f ? "active" : ""}`}
                     onClick={() => setFilter(f)}
                   >
-                    {f === "all"
-                      ? "ALL"
-                      : f === "active"
-                        ? "IO>0"
-                        : f === "established"
-                          ? "ESTAB"
-                          : "LISTEN"}
+                    {label}
                   </button>
-                )
-              )}
+                </TuiTooltip>
+              ))}
             </div>
           </div>
         </div>

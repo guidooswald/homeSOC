@@ -761,6 +761,22 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     body: "Switch between ALL_IP (filter nothing), NO_LOC (hide loopback 127.0.0.0/8, ::1 & this host's IPs), and NO_LAN (hide localhost plus all private/intranet 10/8, 172.16/12, 192.168/16, link-local & ULA traffic — external internet only).",
     note: "Shortcut L cycles modes and applies retroactively across history sparklines, 5m totals, and socket lists.",
   },
+  procFilterAll: {
+    title: "FILTER :: ALL PROCESSES [1]",
+    body: "Show every running or recently active process with open TCP/UDP sockets or recorded byte traffic in the selected window.",
+  },
+  procFilterActive: {
+    title: "FILTER :: ACTIVE I/O (IO>0) [2]",
+    body: "Show only processes that transferred non-zero inbound or outbound bytes right now or over the rolling 5-minute window.",
+  },
+  procFilterEstab: {
+    title: "FILTER :: ESTABLISHED SOCKETS [3]",
+    body: "Show only processes with at least one active TCP ESTABLISHED connection to a remote or local endpoint.",
+  },
+  procFilterListen: {
+    title: "FILTER :: LISTENING PORTS [4]",
+    body: "Show only processes holding at least one TCP LISTEN server socket waiting for incoming connections.",
+  },
   deepInvestigate: {
     title: "DEEP HOST INVESTIGATION",
     body: "Runs a full 65,535 TCP port sweep on this single host, probes SNMP v2c (UDP 161), WS-Discovery/ONVIF (UDP 3702), SMB2 Negotiate (TCP 445), deep HTTP headers/cookies/Shodan-style favicon MMH3 & SHA-256 hashes, ICMP/PTR/NetBIOS, and queries online MAC registry, DuckDuckGo, Wikipedia & Wikidata to rank likely device types.",
