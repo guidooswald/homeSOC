@@ -221,6 +221,8 @@ pub struct ProcessConnection {
     pub local_port: u16,
     pub remote_addr: Option<String>,
     pub remote_port: Option<u16>,
+    #[serde(default)]
+    pub remote_hostname: Option<String>,
     pub state: String,
 }
 

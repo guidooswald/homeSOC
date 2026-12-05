@@ -92,7 +92,9 @@ function formatProcessTooltip(
   const seen = new Set<string>();
   for (const c of proc.connections) {
     if (c.remote_addr) {
-      const ep = formatEndpoint(c.remote_addr, c.remote_port);
+      const ep = c.remote_hostname
+        ? `${c.remote_hostname}${c.remote_port !== null ? `:${c.remote_port}` : ""}`
+        : formatEndpoint(c.remote_addr, c.remote_port);
       if (!seen.has(ep)) {
         seen.add(ep);
         remotes.push(ep);
@@ -527,7 +529,8 @@ export function ProcessTrafficView({
         p.name,
         p.exe_path ?? "",
         ...p.connections.map(
-          (c) => `${c.protocol} ${c.local_addr}:${c.local_port} ${c.remote_addr ?? ""}:${c.remote_port ?? ""} ${c.state}`
+          (c) =>
+            `${c.protocol} ${c.local_addr}:${c.local_port} ${c.remote_addr ?? ""}:${c.remote_port ?? ""} ${c.remote_hostname ?? ""} ${c.state}`
         ),
       ]
         .join(" ")
@@ -977,13 +980,23 @@ export function ProcessTrafficView({
                               {formatEndpoint(conn.local_addr, conn.local_port)}
                             </td>
                             <td>
-                              <span className="proc-col-nowrap">
-                                {formatEndpoint(conn.remote_addr, conn.remote_port)}
-                              </span>
-                              {lanMatch && (
-                                <span className="proc-lan-tag">
-                                  [LAN: {lanMatch.display_name}]
+                              <div>
+                                <span className="proc-col-nowrap">
+                                  {formatEndpoint(conn.remote_addr, conn.remote_port)}
                                 </span>
+                                {lanMatch && (
+                                  <span className="proc-lan-tag">
+                                    [LAN: {lanMatch.display_name}]
+                                  </span>
+                                )}
+                              </div>
+                              {conn.remote_hostname && (
+                                <div
+                                  className="proc-remote-host"
+                                  title={conn.remote_hostname}
+                                >
+                                  {conn.remote_hostname}
+                                </div>
                               )}
                             </td>
                           </tr>

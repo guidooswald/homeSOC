@@ -201,6 +201,7 @@ export interface ProcessConnection {
   local_port: number;
   remote_addr: string | null;
   remote_port: number | null;
+  remote_hostname?: string | null;
   state: string;
 }
 

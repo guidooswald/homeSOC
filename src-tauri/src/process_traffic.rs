@@ -41,6 +41,11 @@ const FIVE_MIN_MS: i64 = 300_000;
 const SPARKLINE_BUCKETS: usize = 60;
 const MAX_CONNECTIONS_PER_PROC: usize = 100;
 const MAX_ENDPOINT_MAP_LEN: usize = 16_384;
+const DNS_POSITIVE_TTL_SECS: u64 = 1800;
+const DNS_NEGATIVE_TTL_SECS: u64 = 600;
+const DNS_CACHE_MAX_ENTRIES: usize = 4096;
+const DNS_CONCURRENCY: usize = 8;
+const DNS_MAX_QUEUE_PER_TICK: usize = 32;
 
 /// `Microsoft-Windows-Winsock-AFD` provider GUID `{e53c6823-7bb8-44bb-90dc-3f86090d48a6}`.
 const AFD_PROVIDER_GUID: GUID = GUID::from_u128(0xe53c6823_7bb8_44bb_90dc_3f86090d48a6);
@@ -115,6 +120,39 @@ pub fn collect_local_host_ips() -> HashSet<IpAddr> {
         }
     }
     set
+}
+
+pub fn is_external_resolvable_ip(ip: IpAddr, local_ips: &HashSet<IpAddr>) -> bool {
+    let norm = normalize_ip(ip);
+    if is_local_host_ip(norm, local_ips) {
+        return false;
+    }
+    match norm {
+        IpAddr::V4(v4) => {
+            !(v4.is_private()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.is_documentation())
+        }
+        IpAddr::V6(v6) => {
+            let seg0 = v6.segments()[0];
+            let is_ula = (seg0 & 0xfe00) == 0xfc00;
+            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            !(v6.is_multicast() || is_ula || is_link_local)
+        }
+    }
+}
+
+pub fn sanitize_resolved_hostname(ip: IpAddr, raw: &str) -> Option<String> {
+    let cleaned = raw.trim().trim_end_matches('.').trim();
+    if cleaned.is_empty() {
+        return None;
+    }
+    if cleaned.eq_ignore_ascii_case(&ip.to_string()) || cleaned.parse::<IpAddr>().is_ok() {
+        return None;
+    }
+    Some(cleaned.to_string())
 }
 
 pub fn parse_sockaddr_ip(buf: &[u8]) -> Option<IpAddr> {
@@ -355,6 +393,12 @@ struct ProcessRecordState {
     history: VecDeque<ProcessStoredSample>,
 }
 
+#[derive(Debug, Clone)]
+struct DnsCacheEntry {
+    hostname: Option<String>,
+    resolved_at: Instant,
+}
+
 struct MonitorInner {
     started_at: Instant,
     etw_active: bool,
@@ -364,6 +408,8 @@ struct MonitorInner {
     tracker: EtwEndpointTracker,
     pending_bytes: HashMap<u32, PendingTraffic>,
     processes: HashMap<u32, ProcessRecordState>,
+    dns_cache: HashMap<IpAddr, DnsCacheEntry>,
+    dns_in_flight: HashSet<IpAddr>,
 }
 
 pub struct ProcessTrafficMonitor {
@@ -387,6 +433,8 @@ impl ProcessTrafficMonitor {
                 tracker: EtwEndpointTracker::default(),
                 pending_bytes: HashMap::new(),
                 processes: HashMap::new(),
+                dns_cache: HashMap::new(),
+                dns_in_flight: HashSet::new(),
             }),
             stop_requested: AtomicBool::new(false),
         }
@@ -396,6 +444,84 @@ impl ProcessTrafficMonitor {
         if let Ok(mut guard) = self.inner.lock() {
             guard.local_ips = local_ips;
         }
+    }
+
+    pub fn collect_ips_needing_dns(&self) -> Vec<IpAddr> {
+        let Ok(mut guard) = self.inner.lock() else {
+            return Vec::new();
+        };
+        let now = Instant::now();
+        let mut candidates = Vec::new();
+        let mut seen = HashSet::new();
+
+        for rec in guard.processes.values() {
+            for conn in &rec.connections {
+                let Some(ref raddr) = conn.remote_addr else {
+                    continue;
+                };
+                let Ok(parsed) = raddr.parse::<IpAddr>() else {
+                    continue;
+                };
+                let ip = normalize_ip(parsed);
+                if !is_external_resolvable_ip(ip, &guard.local_ips) || !seen.insert(ip) {
+                    continue;
+                }
+                if guard.dns_in_flight.contains(&ip) {
+                    continue;
+                }
+                let is_fresh = guard.dns_cache.get(&ip).is_some_and(|entry| {
+                    let ttl = if entry.hostname.is_some() {
+                        DNS_POSITIVE_TTL_SECS
+                    } else {
+                        DNS_NEGATIVE_TTL_SECS
+                    };
+                    now.saturating_duration_since(entry.resolved_at).as_secs() < ttl
+                });
+                if !is_fresh {
+                    candidates.push(ip);
+                    if candidates.len() >= DNS_MAX_QUEUE_PER_TICK {
+                        break;
+                    }
+                }
+            }
+            if candidates.len() >= DNS_MAX_QUEUE_PER_TICK {
+                break;
+            }
+        }
+
+        for &ip in &candidates {
+            guard.dns_in_flight.insert(ip);
+        }
+        candidates
+    }
+
+    pub fn store_dns_result(&self, ip: IpAddr, hostname: Option<String>) {
+        let norm = normalize_ip(ip);
+        let Ok(mut guard) = self.inner.lock() else {
+            return;
+        };
+        guard.dns_in_flight.remove(&norm);
+        if guard.dns_cache.len() >= DNS_CACHE_MAX_ENTRIES && !guard.dns_cache.contains_key(&norm) {
+            let now = Instant::now();
+            guard.dns_cache.retain(|_, entry| {
+                let ttl = if entry.hostname.is_some() {
+                    DNS_POSITIVE_TTL_SECS
+                } else {
+                    DNS_NEGATIVE_TTL_SECS
+                };
+                now.saturating_duration_since(entry.resolved_at).as_secs() < ttl
+            });
+            if guard.dns_cache.len() >= DNS_CACHE_MAX_ENTRIES {
+                guard.dns_cache.clear();
+            }
+        }
+        guard.dns_cache.insert(
+            norm,
+            DnsCacheEntry {
+                hostname,
+                resolved_at: Instant::now(),
+            },
+        );
     }
 
     pub fn set_etw_state(&self, active: bool, status: Option<String>, session_handle: u64) {
@@ -644,7 +770,7 @@ impl ProcessTrafficMonitor {
                 }
             }
 
-            let filtered_conns: Vec<ProcessConnection> = if exclude_local {
+            let mut filtered_conns: Vec<ProcessConnection> = if exclude_local {
                 rec.connections
                     .iter()
                     .filter(|c| !is_connection_local(c, &guard.local_ips))
@@ -658,6 +784,17 @@ impl ProcessTrafficMonitor {
                     .cloned()
                     .collect()
             };
+
+            for conn in &mut filtered_conns {
+                if let Some(ref raddr) = conn.remote_addr {
+                    if let Ok(parsed) = raddr.parse::<IpAddr>() {
+                        let ip = normalize_ip(parsed);
+                        if let Some(entry) = guard.dns_cache.get(&ip) {
+                            conn.remote_hostname = entry.hostname.clone();
+                        }
+                    }
+                }
+            }
 
             let total_5m_bytes = sum_5m_rx.saturating_add(sum_5m_tx);
             let window_total_bytes = sum_win_rx.saturating_add(sum_win_tx);
@@ -1183,6 +1320,7 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
                             None
                         },
                         remote_port: if has_remote { Some(remote_port) } else { None },
+                        remote_hostname: None,
                         state,
                     });
                 }
@@ -1214,6 +1352,7 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
                             None
                         },
                         remote_port: if has_remote { Some(remote_port) } else { None },
+                        remote_hostname: None,
                         state,
                     });
                 }
@@ -1234,6 +1373,7 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
                         local_port: u16::from_be(r.dwLocalPort as u16),
                         remote_addr: None,
                         remote_port: None,
+                        remote_hostname: None,
                         state: "BOUND".to_string(),
                     });
                 }
@@ -1254,6 +1394,7 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
                         local_port: u16::from_be(r.dwLocalPort as u16),
                         remote_addr: None,
                         remote_port: None,
+                        remote_hostname: None,
                         state: "BOUND".to_string(),
                     });
                 }
@@ -1282,6 +1423,7 @@ pub fn start_process_traffic_monitor(monitor: Arc<ProcessTrafficMonitor>) -> Pro
     }
 
     let sampler_monitor = monitor.clone();
+    let dns_sem = Arc::new(tokio::sync::Semaphore::new(DNS_CONCURRENCY));
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
         let mut tick_count: u64 = 0;
@@ -1310,6 +1452,29 @@ pub fn start_process_traffic_monitor(monitor: Arc<ProcessTrafficMonitor>) -> Pro
                 }
                 let now_ms = Utc::now().timestamp_millis();
                 sampler_monitor.record_tick(now_ms, pending, &live_procs, live_sockets);
+
+                for ip in sampler_monitor.collect_ips_needing_dns() {
+                    let mon = sampler_monitor.clone();
+                    let sem = dns_sem.clone();
+                    tokio::spawn(async move {
+                        let Ok(_permit) = sem.acquire_owned().await else {
+                            mon.store_dns_result(ip, None);
+                            return;
+                        };
+                        let lookup = tokio::time::timeout(
+                            Duration::from_secs(3),
+                            tokio::task::spawn_blocking(move || {
+                                dns_lookup::lookup_addr(&ip).ok()
+                            }),
+                        )
+                        .await;
+                        let resolved = match lookup {
+                            Ok(Ok(Some(raw))) => sanitize_resolved_hostname(ip, &raw),
+                            _ => None,
+                        };
+                        mon.store_dns_result(ip, resolved);
+                    });
+                }
             }
         }
     });
@@ -1511,6 +1676,7 @@ mod tests {
                     local_port: 51000,
                     remote_addr: Some("8.8.8.8".to_string()),
                     remote_port: Some(443),
+                    remote_hostname: None,
                     state: "ESTABLISHED".to_string(),
                 },
                 ProcessConnection {
@@ -1519,6 +1685,7 @@ mod tests {
                     local_port: 51001,
                     remote_addr: Some("127.0.0.1".to_string()),
                     remote_port: Some(1421),
+                    remote_hostname: None,
                     state: "ESTABLISHED".to_string(),
                 },
             ],
@@ -1531,6 +1698,7 @@ mod tests {
                 local_port: 1421,
                 remote_addr: None,
                 remote_port: None,
+                remote_hostname: None,
                 state: "LISTEN".to_string(),
             }],
         );
@@ -1604,6 +1772,7 @@ mod tests {
                         local_port: 8080,
                         remote_addr: None,
                         remote_port: None,
+                        remote_hostname: None,
                         state: "LISTEN".to_string(),
                     }],
                 );
@@ -1622,6 +1791,88 @@ mod tests {
         assert_eq!(snap_15m.processes[2].name, "idle_listener.exe");
         assert_eq!(snap_15m.processes[2].listen_count, 1);
         assert!(snap_15m.processes[0].samples.len() <= SPARKLINE_BUCKETS);
+    }
+
+    #[test]
+    fn external_ip_classification_and_hostname_sanitization() {
+        let local_ips = HashSet::from([
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 240)),
+        ]);
+
+        // Public IPv4 / IPv6 are resolvable
+        assert!(is_external_resolvable_ip(
+            IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+            &local_ips
+        ));
+        assert!(is_external_resolvable_ip(
+            IpAddr::V4(Ipv4Addr::new(140, 82, 121, 4)),
+            &local_ips
+        ));
+        assert!(is_external_resolvable_ip(
+            "2606:4700:4700::1111".parse().unwrap(),
+            &local_ips
+        ));
+
+        // Loopback, private, link-local, and multicast IPs are excluded
+        for non_ext in [
+            "127.0.0.1",
+            "::1",
+            "192.168.1.50",
+            "10.0.0.5",
+            "172.16.0.1",
+            "fe80::1",
+            "224.0.0.251",
+        ] {
+            let ip: IpAddr = non_ext.parse().unwrap();
+            assert!(
+                !is_external_resolvable_ip(ip, &local_ips),
+                "expected {non_ext} to be excluded from external DNS lookup"
+            );
+        }
+
+        // Hostname sanitization
+        let cf: IpAddr = "1.1.1.1".parse().unwrap();
+        assert_eq!(
+            sanitize_resolved_hostname(cf, "one.one.one.one. "),
+            Some("one.one.one.one".to_string())
+        );
+        assert_eq!(sanitize_resolved_hostname(cf, "1.1.1.1"), None);
+        assert_eq!(sanitize_resolved_hostname(cf, "   "), None);
+
+        // Cached DNS result enriches ProcessConnection in snapshot_at
+        let monitor = ProcessTrafficMonitor::with_local_ips(local_ips);
+        let now_ms = 1_700_000_000_000i64;
+        let mut procs = HashMap::new();
+        procs.insert(42, "git.exe".to_string());
+        let mut sockets = HashMap::new();
+        sockets.insert(
+            42,
+            vec![ProcessConnection {
+                protocol: "TCP".to_string(),
+                local_addr: "192.168.1.240".to_string(),
+                local_port: 55000,
+                remote_addr: Some("140.82.121.4".to_string()),
+                remote_port: Some(443),
+                remote_hostname: None,
+                state: "ESTABLISHED".to_string(),
+            }],
+        );
+        monitor.record_tick(now_ms, HashMap::new(), &procs, sockets);
+        assert_eq!(
+            monitor.collect_ips_needing_dns(),
+            vec![IpAddr::V4(Ipv4Addr::new(140, 82, 121, 4))]
+        );
+        monitor.store_dns_result(
+            IpAddr::V4(Ipv4Addr::new(140, 82, 121, 4)),
+            Some("lb-140-82-121-4-fra.github.com".to_string()),
+        );
+        let snap = monitor.snapshot_at(now_ms, 300, false);
+        assert_eq!(
+            snap.processes[0].connections[0].remote_hostname.as_deref(),
+            Some("lb-140-82-121-4-fra.github.com")
+        );
     }
 
     #[test]

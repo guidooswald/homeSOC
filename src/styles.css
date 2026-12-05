@@ -1566,6 +1566,14 @@ body,
   color: var(--accent-bright);
 }
 
+.proc-remote-host {
+  font-size: 10px;
+  color: var(--text-secondary);
+  line-height: 1.25;
+  margin-top: 1px;
+  word-break: break-word;
+}
+
 @media (max-width: 1180px) {
   .proc-mux-grid {
     grid-template-columns: 1fr !important;
