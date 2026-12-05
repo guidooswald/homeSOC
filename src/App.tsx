@@ -43,6 +43,7 @@ import {
   TrafficSnapshot,
   TrafficWindow,
   TrustStatus,
+  WifiNetworkEntry,
   WifiScanMode,
   WifiScanSnapshot,
 } from "./types/network";
@@ -383,6 +384,9 @@ export function App() {
   const [selectedWifiBssid, setSelectedWifiBssid] = useState<string | null>(null);
   const [wifiSignalHistory, setWifiSignalHistory] = useState<Record<string, WifiRssiSample[]>>({});
   const wifiInFlightRef = useRef(false);
+  const wifiSeenCacheRef = useRef<
+    Map<string, { entry: WifiNetworkEntry; lastSeenMs: number }>
+  >(new Map());
 
   const [investigatingDeviceId, setInvestigatingDeviceId] = useState<string | null>(null);
   const [investigationProgress, setInvestigationProgress] =
@@ -557,22 +561,76 @@ export function App() {
     wifiInFlightRef.current = true;
     if (showBusy) setWifiScanning(true);
     try {
-      const snap = await scanWifi(active, waitMs);
-      setWifiSnapshot(snap);
-      setWifiError(null);
+      const rawSnap = await scanWifi(active, waitMs);
       const nowMs = Date.now();
+      const cache = wifiSeenCacheRef.current;
+
+      let effectiveSnap: WifiScanSnapshot;
+      if (typeof rawSnap.retention_secs === "number") {
+        // Authoritative backend retention active: mirror into fallback ref cleanly
+        cache.clear();
+        for (const net of rawSnap.networks) {
+          const ageMs = (net.last_seen_secs_ago ?? 0) * 1000;
+          cache.set(net.bssid, { entry: net, lastSeenMs: Math.max(0, nowMs - ageMs) });
+        }
+        effectiveSnap = rawSnap;
+      } else {
+        // Fallback retention (>60s) when talking to a pre-update server process
+        const retentionMs = 60_000;
+        const connectedLower = rawSnap.adapter?.connected_bssid?.toLowerCase() ?? null;
+        for (const net of rawSnap.networks) {
+          cache.set(net.bssid, {
+            entry: { ...net, last_seen_secs_ago: 0 },
+            lastSeenMs: nowMs,
+          });
+        }
+        for (const [bssid, cached] of cache.entries()) {
+          if (nowMs - cached.lastSeenMs > retentionMs) {
+            cache.delete(bssid);
+          }
+        }
+        const mergedNetworks = Array.from(cache.values())
+          .map(({ entry, lastSeenMs }) => ({
+            ...entry,
+            connected: connectedLower !== null ? entry.bssid === connectedLower : entry.connected,
+            last_seen_secs_ago: Math.floor((nowMs - lastSeenMs) / 1000),
+          }))
+          .sort(
+            (a, b) =>
+              Number(b.connected) - Number(a.connected) ||
+              b.rssi_dbm - a.rssi_dbm ||
+              a.ssid.toLowerCase().localeCompare(b.ssid.toLowerCase())
+          );
+        effectiveSnap = {
+          ...rawSnap,
+          retention_secs: 60,
+          networks: mergedNetworks,
+        };
+      }
+
+      setWifiSnapshot(effectiveSnap);
+      setWifiError(null);
+      const activeBssids = new Set(effectiveSnap.networks.map((n) => n.bssid));
       setWifiSignalHistory((prev) => {
-        const next: Record<string, WifiRssiSample[]> = { ...prev };
-        for (const net of snap.networks) {
-          const existing = next[net.bssid] ?? [];
-          const updated = [...existing, { ts_ms: nowMs, rssi_dbm: net.rssi_dbm }];
-          next[net.bssid] = updated.length > 60 ? updated.slice(updated.length - 60) : updated;
+        const next: Record<string, WifiRssiSample[]> = {};
+        for (const [bssid, samples] of Object.entries(prev)) {
+          if (activeBssids.has(bssid)) {
+            next[bssid] = samples;
+          }
+        }
+        for (const net of effectiveSnap.networks) {
+          if ((net.last_seen_secs_ago ?? 0) === 0 || !next[net.bssid]) {
+            const existing = next[net.bssid] ?? [];
+            const updated = [...existing, { ts_ms: nowMs, rssi_dbm: net.rssi_dbm }];
+            next[net.bssid] =
+              updated.length > 60 ? updated.slice(updated.length - 60) : updated;
+          }
         }
         return next;
       });
       setSelectedWifiBssid((prev) => {
-        if (prev && snap.networks.some((n) => n.bssid === prev)) return prev;
-        return snap.networks[0]?.bssid ?? null;
+        if (prev && effectiveSnap.networks.some((n) => n.bssid === prev)) return prev;
+        return effectiveSnap.networks[0]?.bssid ?? null;
       });
     } catch (err) {
       setWifiError(err instanceof Error ? err.message : String(err));

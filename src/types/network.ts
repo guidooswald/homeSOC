@@ -465,6 +465,7 @@ export interface WifiNetworkEntry {
   overlapping_bssids: string[];
   overlap_severity: "none" | "adjacent" | "co-channel" | string;
   ap_uptime_secs: number;
+  last_seen_secs_ago?: number;
 }
 
 export interface WifiOverlapPair {
@@ -520,4 +521,5 @@ export interface WifiScanSnapshot {
   overlaps: WifiOverlapPair[];
   recommendations: WifiBandRecommendation[];
   status_note: string | null;
+  retention_secs?: number;
 }

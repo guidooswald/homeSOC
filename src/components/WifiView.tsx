@@ -784,6 +784,9 @@ function WifiBandSpectrumChart({
                   ⚠ {activeNet.overlap_severity.toUpperCase()} ({activeNet.overlapping_bssids.length})
                 </span>
               )}
+              {(activeNet.last_seen_secs_ago ?? 0) > 0 && (
+                <span className="muted">seen {activeNet.last_seen_secs_ago}s ago</span>
+              )}
             </>
           ) : (
             <span className="muted wifi-hud-truncate">
@@ -1689,6 +1692,14 @@ export function WifiView({
                               <span className="tag wifi-tag-clean">CONN</span>
                             )}
                             {net.hidden && <span className="tag">HIDDEN</span>}
+                            {(net.last_seen_secs_ago ?? 0) > 0 && (
+                              <span
+                                className="tag wifi-tag-age"
+                                title="Retained in continuous scan cache (removed if unseen for >60s)"
+                              >
+                                {net.last_seen_secs_ago}s
+                              </span>
+                            )}
                           </div>
                           <div className="device-subline proc-path-line">
                             {net.bssid}
@@ -1886,6 +1897,16 @@ export function WifiView({
                     Interval {selectedNet.beacon_interval_ms} ms · AP Uptime{" "}
                     {formatApUptime(selectedNet.ap_uptime_secs)}
                     {selectedNet.country_code ? ` · Reg ${selectedNet.country_code}` : ""}
+                  </span>
+                  <span className="kv-key">LAST SEEN</span>
+                  <span className="kv-val">
+                    {(selectedNet.last_seen_secs_ago ?? 0) > 0 ? (
+                      <span className="muted">
+                        {selectedNet.last_seen_secs_ago}s ago (retained until &gt;60s unseen)
+                      </span>
+                    ) : (
+                      <span className="safe">Live in latest scan</span>
+                    )}
                   </span>
                 </div>
               </div>

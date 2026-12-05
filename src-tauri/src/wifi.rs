@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 
@@ -10,10 +10,52 @@ use crate::models::{
 };
 use crate::scanner::oui::lookup_mac;
 
+pub const STATION_RETENTION_SECS: u64 = 60;
+
 static LAST_ACTIVE_SCAN: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+static SEEN_BSS_CACHE: OnceLock<Mutex<HashMap<String, (WifiNetworkEntry, Instant)>>> =
+    OnceLock::new();
 
 fn last_active_scan_lock() -> &'static Mutex<Option<Instant>> {
     LAST_ACTIVE_SCAN.get_or_init(|| Mutex::new(None))
+}
+
+fn seen_bss_cache_lock() -> &'static Mutex<HashMap<String, (WifiNetworkEntry, Instant)>> {
+    SEEN_BSS_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn merge_retained_bss_entries(
+    cache: &mut HashMap<String, (WifiNetworkEntry, Instant)>,
+    fresh: HashMap<String, WifiNetworkEntry>,
+    connected_bssid: Option<&str>,
+    now: Instant,
+    retention: Duration,
+) -> Vec<WifiNetworkEntry> {
+    for (bssid, mut entry) in fresh {
+        entry.last_seen_secs_ago = 0;
+        cache.insert(bssid, (entry, now));
+    }
+
+    cache.retain(|_, (_, last_seen)| now.saturating_duration_since(*last_seen) <= retention);
+
+    let mut networks: Vec<WifiNetworkEntry> = cache
+        .values()
+        .map(|(entry, last_seen)| {
+            let mut item = entry.clone();
+            item.last_seen_secs_ago = now.saturating_duration_since(*last_seen).as_secs();
+            item.connected = connected_bssid.is_some_and(|cb| cb == item.bssid);
+            item
+        })
+        .collect();
+
+    networks.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then_with(|| b.rssi_dbm.cmp(&a.rssi_dbm))
+            .then_with(|| a.ssid.to_lowercase().cmp(&b.ssid.to_lowercase()))
+    });
+
+    networks
 }
 
 pub fn scan_wifi(active_scan: bool, wait_ms: u64) -> Result<WifiScanSnapshot, String> {
@@ -1185,6 +1227,7 @@ mod win_impl {
                         },
                     ],
                     status_note: Some("No Wi-Fi adapter detected by Windows WLAN service.".to_string()),
+                    retention_secs: STATION_RETENTION_SECS,
                 });
             }
 
@@ -1563,6 +1606,7 @@ mod win_impl {
                         overlapping_bssids: Vec::new(),
                         overlap_severity: "none".to_string(),
                         ap_uptime_secs,
+                        last_seen_secs_ago: 0,
                     };
 
                     by_bssid
@@ -1576,13 +1620,26 @@ mod win_impl {
                 }
             }
 
-            let mut networks: Vec<WifiNetworkEntry> = by_bssid.into_values().collect();
-            networks.sort_by(|a, b| {
-                b.connected
-                    .cmp(&a.connected)
-                    .then_with(|| b.rssi_dbm.cmp(&a.rssi_dbm))
-                    .then_with(|| a.ssid.to_lowercase().cmp(&b.ssid.to_lowercase()))
-            });
+            let now = Instant::now();
+            let mut networks: Vec<WifiNetworkEntry> = match seen_bss_cache_lock().lock() {
+                Ok(mut cache) => merge_retained_bss_entries(
+                    &mut cache,
+                    by_bssid,
+                    connected_bssid_lower.as_deref(),
+                    now,
+                    Duration::from_secs(STATION_RETENTION_SECS),
+                ),
+                Err(_) => {
+                    let mut fallback: Vec<WifiNetworkEntry> = by_bssid.into_values().collect();
+                    fallback.sort_by(|a, b| {
+                        b.connected
+                            .cmp(&a.connected)
+                            .then_with(|| b.rssi_dbm.cmp(&a.rssi_dbm))
+                            .then_with(|| a.ssid.to_lowercase().cmp(&b.ssid.to_lowercase()))
+                    });
+                    fallback
+                }
+            };
 
             // Enrich connected adapter band & channel from matched BSS entry
             if let Some(conn_entry) = networks.iter().find(|n| n.connected) {
@@ -1646,6 +1703,7 @@ mod win_impl {
                 overlaps,
                 recommendations,
                 status_note,
+                retention_secs: STATION_RETENTION_SECS,
             })
         }
     }
@@ -1766,6 +1824,7 @@ mod tests {
             overlapping_bssids: Vec::new(),
             overlap_severity: "none".to_string(),
             ap_uptime_secs: 3600,
+            last_seen_secs_ago: 0,
         }
     }
 
@@ -1801,6 +1860,75 @@ mod tests {
         nets[3].freq_end_mhz = 5250.0;
         let (overlaps2, _) = analyze_wifi_spectrum(&mut nets, &supported);
         assert!(overlaps2.iter().any(|o| o.band == "5ghz"));
+    }
+
+    #[test]
+    fn retains_unseen_stations_for_60s_and_prunes_after_expiry() {
+        let mut cache = HashMap::new();
+        let t0 = Instant::now();
+        let retention = Duration::from_secs(STATION_RETENTION_SECS);
+
+        let mut fresh1 = HashMap::new();
+        fresh1.insert(
+            "00:11:22:33:44:aa".to_string(),
+            mk_test_ap("00:11:22:33:44:aa", "StationA", "2.4ghz", 1, 2412, 22, -62, false),
+        );
+        fresh1.insert(
+            "00:11:22:33:44:bb".to_string(),
+            mk_test_ap("00:11:22:33:44:bb", "StationB", "5ghz", 36, 5180, 80, -58, true),
+        );
+
+        let out0 = merge_retained_bss_entries(
+            &mut cache,
+            fresh1,
+            Some("00:11:22:33:44:bb"),
+            t0,
+            retention,
+        );
+        assert_eq!(out0.len(), 2);
+        assert!(out0.iter().all(|n| n.last_seen_secs_ago == 0));
+
+        // At t+30s only StationB is in the fresh driver scan; StationA must remain retained
+        let mut fresh2 = HashMap::new();
+        fresh2.insert(
+            "00:11:22:33:44:bb".to_string(),
+            mk_test_ap("00:11:22:33:44:bb", "StationB", "5ghz", 36, 5180, 80, -59, true),
+        );
+        let out30 = merge_retained_bss_entries(
+            &mut cache,
+            fresh2,
+            Some("00:11:22:33:44:bb"),
+            t0 + Duration::from_secs(30),
+            retention,
+        );
+        assert_eq!(out30.len(), 2);
+        let st_a_30 = out30.iter().find(|n| n.ssid == "StationA").unwrap();
+        assert_eq!(st_a_30.last_seen_secs_ago, 30);
+
+        // Exactly at 60s boundary StationA is still retained (not > 60s)
+        let out60 = merge_retained_bss_entries(
+            &mut cache,
+            HashMap::new(),
+            None,
+            t0 + Duration::from_secs(60),
+            retention,
+        );
+        assert_eq!(out60.len(), 2);
+        let st_a_60 = out60.iter().find(|n| n.ssid == "StationA").unwrap();
+        assert_eq!(st_a_60.last_seen_secs_ago, 60);
+
+        // At 61s StationA has been unseen for >60s and must be removed, while StationB (seen at t+30s, 31s ago) stays
+        let out61 = merge_retained_bss_entries(
+            &mut cache,
+            HashMap::new(),
+            None,
+            t0 + Duration::from_secs(61),
+            retention,
+        );
+        assert_eq!(out61.len(), 1);
+        assert_eq!(out61[0].ssid, "StationB");
+        assert_eq!(out61[0].last_seen_secs_ago, 31);
+        assert!(!out61[0].connected);
     }
 
     #[cfg(windows)]

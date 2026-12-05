@@ -521,6 +521,8 @@ pub struct WifiNetworkEntry {
     pub overlapping_bssids: Vec<String>,
     pub overlap_severity: String,
     pub ap_uptime_secs: u64,
+    #[serde(default)]
+    pub last_seen_secs_ago: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -580,4 +582,6 @@ pub struct WifiScanSnapshot {
     pub overlaps: Vec<WifiOverlapPair>,
     pub recommendations: Vec<WifiBandRecommendation>,
     pub status_note: Option<String>,
+    #[serde(default)]
+    pub retention_secs: u64,
 }
