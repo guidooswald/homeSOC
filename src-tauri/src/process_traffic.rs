@@ -111,6 +111,7 @@ pub struct AfdParsedEvent {
     pub length: u32,
     pub status: u32,
     pub is_buffered: bool,
+    pub is_bind: bool,
     pub remote_ip: Option<IpAddr>,
     pub accept_endpoint: Option<u64>,
 }
@@ -122,14 +123,18 @@ pub fn normalize_ip(ip: IpAddr) -> IpAddr {
     }
 }
 
+fn parse_ip_str(raw: &str) -> Option<IpAddr> {
+    let without_zone = raw.trim().split('%').next()?.trim();
+    without_zone.parse::<IpAddr>().ok().map(normalize_ip)
+}
+
 pub fn is_local_host_ip(ip: IpAddr, local_ips: &HashSet<IpAddr>) -> bool {
     let norm = normalize_ip(ip);
     norm.is_loopback() || norm.is_unspecified() || local_ips.contains(&norm)
 }
 
 fn is_loopback_addr_str(addr: &str) -> bool {
-    addr.parse::<IpAddr>()
-        .is_ok_and(|ip| normalize_ip(ip).is_loopback())
+    parse_ip_str(addr).is_some_and(|ip| ip.is_loopback())
 }
 
 pub fn collect_local_host_ips() -> HashSet<IpAddr> {
@@ -231,7 +236,8 @@ pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<
     if direction == AfdDirection::ContextOnly {
         let mut remote_ip = None;
         let mut accept_endpoint = None;
-        if matches!(event_id, 1018 | 1021 | 1024 | 1027) && user_data.len() >= 48 {
+        let is_bind = event_id == 1030;
+        if matches!(event_id, 1018 | 1021 | 1024 | 1027 | 1030) && user_data.len() >= 48 {
             let addr_len = u32::from_le_bytes(user_data[40..44].try_into().ok()?) as usize;
             let addr_end = 44usize.saturating_add(addr_len).min(user_data.len());
             if addr_end >= 52 {
@@ -254,6 +260,7 @@ pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<
             length: 0,
             status: 0,
             is_buffered: false,
+            is_bind,
             remote_ip,
             accept_endpoint,
         });
@@ -283,6 +290,7 @@ pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<
         length,
         status,
         is_buffered: (keyword & AFD_KW_BUFFERED) != 0,
+        is_bind: false,
         remote_ip,
         accept_endpoint: None,
     })
@@ -329,11 +337,14 @@ impl EtwEndpointTracker {
             let target_ep = ev.accept_endpoint.unwrap_or(ev.endpoint);
             if target_ep != 0 {
                 if let Some(ip) = ev.remote_ip {
-                    if self.endpoint_locality.len() >= MAX_ENDPOINT_MAP_LEN {
-                        self.endpoint_locality.clear();
+                    let norm_ip = normalize_ip(ip);
+                    if !ev.is_bind || norm_ip.is_loopback() {
+                        if self.endpoint_locality.len() >= MAX_ENDPOINT_MAP_LEN {
+                            self.endpoint_locality.clear();
+                        }
+                        self.endpoint_locality
+                            .insert(target_ep, classify_ip_locality(norm_ip, local_ips));
                     }
-                    self.endpoint_locality
-                        .insert(target_ep, classify_ip_locality(ip, local_ips));
                 }
             }
             return None;
@@ -975,24 +986,28 @@ fn pick_sample_bytes(s: &ProcessStoredSample, mode: TrafficFilterMode) -> (u64, 
 }
 
 fn is_connection_local(conn: &ProcessConnection, local_ips: &HashSet<IpAddr>) -> bool {
+    if is_loopback_addr_str(&conn.local_addr) {
+        return true;
+    }
     if let Some(ref remote_addr) = conn.remote_addr {
-        if let Ok(ip) = remote_addr.parse::<IpAddr>() {
+        if let Some(ip) = parse_ip_str(remote_addr) {
             return is_local_host_ip(ip, local_ips);
         }
-        return false;
     }
-    is_loopback_addr_str(&conn.local_addr)
+    false
 }
 
 fn is_connection_intranet(conn: &ProcessConnection, local_ips: &HashSet<IpAddr>) -> bool {
+    if is_connection_local(conn, local_ips) {
+        return true;
+    }
     if let Some(ref remote_addr) = conn.remote_addr {
-        if let Ok(ip) = remote_addr.parse::<IpAddr>() {
+        if let Some(ip) = parse_ip_str(remote_addr) {
             return !matches!(classify_ip_locality(ip, local_ips), TrafficLocality::External);
         }
         return false;
     }
-    if let Ok(ip) = conn.local_addr.parse::<IpAddr>() {
-        let norm = normalize_ip(ip);
+    if let Some(norm) = parse_ip_str(&conn.local_addr) {
         return !norm.is_unspecified()
             && (norm.is_loopback() || is_intranet_or_reserved_ip(norm));
     }
@@ -1018,6 +1033,13 @@ fn process_connections_all_local(
     if conns.is_empty() {
         return false;
     }
+    let with_remote: Vec<&ProcessConnection> =
+        conns.iter().filter(|c| c.remote_addr.is_some()).collect();
+    if !with_remote.is_empty() {
+        return with_remote
+            .into_iter()
+            .all(|c| is_connection_local(c, local_ips));
+    }
     conns.iter().all(|c| is_connection_local(c, local_ips))
 }
 
@@ -1027,6 +1049,13 @@ fn process_connections_all_intranet(
 ) -> bool {
     if conns.is_empty() {
         return false;
+    }
+    let with_remote: Vec<&ProcessConnection> =
+        conns.iter().filter(|c| c.remote_addr.is_some()).collect();
+    if !with_remote.is_empty() {
+        return with_remote
+            .into_iter()
+            .all(|c| is_connection_intranet(c, local_ips));
     }
     conns.iter().all(|c| is_connection_intranet(c, local_ips))
 }
@@ -1971,6 +2000,114 @@ mod tests {
             snap.processes[0].connections[0].remote_hostname.as_deref(),
             Some("lb-140-82-121-4-fra.github.com")
         );
+    }
+
+    #[test]
+    fn excludes_loopback_bind_and_mixed_wildcard_listener_when_filtering_local() {
+        let local_ips = HashSet::from([
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 240)),
+        ]);
+
+        let monitor = ProcessTrafficMonitor::with_local_ips(local_ips);
+        monitor.set_etw_state(true, None, 0);
+
+        let eproc_srv = 0x5555u64;
+        let ep_bind_loopback = 0xD001u64;
+        let ep_preexisting = 0xD002u64;
+
+        // 1030 AfdBindWithAddress on 127.0.0.1 -> must mark endpoint as Local
+        let bind_loop = build_afd_connect_with_addr(
+            eproc_srv,
+            ep_bind_loopback,
+            &build_sockaddr_v4([127, 0, 0, 1], 5173),
+        );
+        monitor.handle_etw_event(1030, 0x04, 77, &bind_loop);
+        monitor.handle_etw_event(
+            1004,
+            0x16,
+            77,
+            &build_afd_user_data(1, 1, eproc_srv, ep_bind_loopback, 4096, 0),
+        );
+
+        // Pre-existing socket transfer with unknown endpoint IP
+        monitor.handle_etw_event(
+            1003,
+            0x16,
+            77,
+            &build_afd_user_data(1, 2, eproc_srv, ep_preexisting, 2048, 0),
+        );
+
+        let pending = monitor.drain_pending_bytes();
+        let now_ms = 1_700_000_000_000i64;
+        let mut live_procs = HashMap::new();
+        live_procs.insert(77, "vite_dev.exe".to_string());
+
+        // Server holds a wildcard LISTEN on 0.0.0.0 PLUS loopback connections (IPv4 + zone-suffixed IPv6 + v4-mapped)
+        let mut sockets = HashMap::new();
+        sockets.insert(
+            77,
+            vec![
+                ProcessConnection {
+                    protocol: "TCP".to_string(),
+                    local_addr: "0.0.0.0".to_string(),
+                    local_port: 5173,
+                    remote_addr: None,
+                    remote_port: None,
+                    remote_hostname: None,
+                    state: "LISTEN".to_string(),
+                },
+                ProcessConnection {
+                    protocol: "TCP".to_string(),
+                    local_addr: "127.0.0.1".to_string(),
+                    local_port: 5173,
+                    remote_addr: Some("127.0.0.1".to_string()),
+                    remote_port: Some(54321),
+                    remote_hostname: None,
+                    state: "ESTABLISHED".to_string(),
+                },
+                ProcessConnection {
+                    protocol: "TCP".to_string(),
+                    local_addr: "::1%1".to_string(),
+                    local_port: 5173,
+                    remote_addr: Some("::1%1".to_string()),
+                    remote_port: Some(54322),
+                    remote_hostname: None,
+                    state: "ESTABLISHED".to_string(),
+                },
+                ProcessConnection {
+                    protocol: "TCP".to_string(),
+                    local_addr: "::ffff:127.0.0.1".to_string(),
+                    local_port: 5173,
+                    remote_addr: Some("::ffff:127.0.0.1".to_string()),
+                    remote_port: Some(54323),
+                    remote_hostname: None,
+                    state: "ESTABLISHED".to_string(),
+                },
+            ],
+        );
+
+        monitor.record_tick(now_ms, pending, &live_procs, sockets);
+
+        // Unfiltered shows all 6144 bytes and all 4 sockets
+        let snap_all = monitor.snapshot_at(now_ms, 300, TrafficFilterMode::None);
+        assert_eq!(snap_all.processes.len(), 1);
+        assert_eq!(snap_all.processes[0].total_5m_bytes, 4096 + 2048);
+        assert_eq!(snap_all.processes[0].connections.len(), 4);
+
+        // NO_LOC (Localhost) excludes both loopback ETW bytes AND all 3 loopback sockets (keeping wildcard listener)
+        let snap_no_loc = monitor.snapshot_at(now_ms, 300, TrafficFilterMode::Localhost);
+        assert_eq!(snap_no_loc.processes.len(), 1);
+        assert_eq!(snap_no_loc.processes[0].total_5m_bytes, 0);
+        assert_eq!(snap_no_loc.processes[0].connections.len(), 1);
+        assert_eq!(snap_no_loc.processes[0].connections[0].state, "LISTEN");
+
+        // NO_LAN (Intranet) also excludes all loopback traffic and loopback sockets identically
+        let snap_no_lan = monitor.snapshot_at(now_ms, 300, TrafficFilterMode::Intranet);
+        assert_eq!(snap_no_lan.processes.len(), 1);
+        assert_eq!(snap_no_lan.processes[0].total_5m_bytes, 0);
+        assert_eq!(snap_no_lan.processes[0].connections.len(), 1);
     }
 
     #[test]
