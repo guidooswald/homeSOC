@@ -13,6 +13,7 @@ import {
 import { CategoryIcon, categoryIconTone, DEVICE_CATEGORIES } from "./CategoryIcon";
 import { classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
 import { TuiTooltip } from "./TuiTooltip";
+import { ExternalIpInfoLink } from "./ExternalIpInfoLink";
 
 export type FilterKey =
   | "all"
@@ -419,11 +420,16 @@ export function DeviceTable({
                           ? "self"
                           : classifyIpScope(device.ip, selfIps);
                         return (
-                          <div
-                            className={`ip-addr ${ipScopeClass(scope)}`}
-                            title={ipScopeLabel(scope) || undefined}
-                          >
-                            {device.ip}
+                          <div className="ip-endpoint-wrap">
+                            <span
+                              className={`ip-addr ${ipScopeClass(scope)}`}
+                              title={ipScopeLabel(scope) || undefined}
+                            >
+                              {device.ip}
+                            </span>
+                            {scope === "external" && (
+                              <ExternalIpInfoLink addr={device.ip} />
+                            )}
                           </div>
                         );
                       })()}

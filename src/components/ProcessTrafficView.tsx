@@ -19,6 +19,7 @@ import { FIELD_EXPLANATIONS } from "../utils/explanations";
 import { buildIpWebUrl, classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
 import { formatBytes, formatRate } from "./TrafficChart";
 import { TuiTooltip } from "./TuiTooltip";
+import { ExternalIpInfoLink } from "./ExternalIpInfoLink";
 
 type ProcFilterKey = "all" | "active" | "established" | "listening";
 type ProcSortKey = "traffic5m" | "live" | "name" | "sockets";
@@ -80,24 +81,32 @@ function ColoredEndpoint({
   const scope = classifyIpScope(addr, selfIps);
   const title = ipScopeLabel(scope);
   const href = clickable ? buildIpWebUrl(addr, port) : null;
+  const infoIcon =
+    scope === "external" ? <ExternalIpInfoLink addr={addr} port={port} /> : null;
   if (href) {
     return (
-      <a
-        className="proc-col-nowrap ip-link"
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        title={title ? `${title} · Open ${href} in new tab` : `Open ${href} in new tab`}
-      >
-        <span className={`ip-addr ${ipScopeClass(scope)}`}>{hostText}</span>
-        {port !== null && <span className="ip-port">:{port}</span>}
-      </a>
+      <span className="ip-endpoint-wrap">
+        <a
+          className="proc-col-nowrap ip-link"
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={title ? `${title} · Open ${href} in new tab` : `Open ${href} in new tab`}
+        >
+          <span className={`ip-addr ${ipScopeClass(scope)}`}>{hostText}</span>
+          {port !== null && <span className="ip-port">:{port}</span>}
+        </a>
+        {infoIcon}
+      </span>
     );
   }
   return (
-    <span className="proc-col-nowrap" title={title || undefined}>
-      <span className={`ip-addr ${ipScopeClass(scope)}`}>{hostText}</span>
-      {port !== null && <span className="ip-port">:{port}</span>}
+    <span className="ip-endpoint-wrap">
+      <span className="proc-col-nowrap" title={title || undefined}>
+        <span className={`ip-addr ${ipScopeClass(scope)}`}>{hostText}</span>
+        {port !== null && <span className="ip-port">:{port}</span>}
+      </span>
+      {infoIcon}
     </span>
   );
 }

@@ -1841,6 +1841,30 @@ body,
   color: var(--text-primary);
 }
 
+.ip-endpoint-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.ip-info-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  opacity: 0.85;
+  line-height: 1;
+  flex-shrink: 0;
+  transition: color 0.12s ease, opacity 0.12s ease;
+}
+
+.ip-info-link:hover,
+.ip-info-link:focus-visible {
+  color: var(--ip-external);
+  opacity: 1;
+}
+
 /* Deep Investigation Dossier */
 .btn-investigate {
   border-color: var(--accent);

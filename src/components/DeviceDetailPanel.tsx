@@ -23,6 +23,7 @@ import {
 import { CategoryIcon, categoryIconTone, DEVICE_CATEGORIES } from "./CategoryIcon";
 import { buildIpWebUrl, classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
 import { TuiTooltip } from "./TuiTooltip";
+import { ExternalIpInfoLink } from "./ExternalIpInfoLink";
 
 interface DeviceDetailPanelProps {
   device: DeviceInfo | null;
@@ -277,25 +278,33 @@ export function DeviceDetailPanel({
               </div>
             </div>
             <div className="detail-subtitle">
-              {ipHref ? (
-                <a
-                  className="ip-link"
-                  href={ipHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={
-                    ipTitle
-                      ? `${ipTitle} · Open ${ipHref} in new tab`
-                      : `Open ${ipHref} in new tab`
-                  }
-                >
-                  <span className={ipClass}>{device.ip}</span>
-                </a>
-              ) : (
-                <span className={ipClass} title={ipTitle}>
-                  {device.ip}
-                </span>
-              )}{" "}
+              <span className="ip-endpoint-wrap">
+                {ipHref ? (
+                  <a
+                    className="ip-link"
+                    href={ipHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={
+                      ipTitle
+                        ? `${ipTitle} · Open ${ipHref} in new tab`
+                        : `Open ${ipHref} in new tab`
+                    }
+                  >
+                    <span className={ipClass}>{device.ip}</span>
+                  </a>
+                ) : (
+                  <span className={ipClass} title={ipTitle}>
+                    {device.ip}
+                  </span>
+                )}
+                {ipScope === "external" && (
+                  <ExternalIpInfoLink
+                    addr={device.ip}
+                    port={has443 && !has80 ? 443 : null}
+                  />
+                )}
+              </span>{" "}
               · {device.mac ?? "NO_MAC"} ·{" "}
               <TuiTooltip {...explainCategory(device.device_category)} underline>
                 <span>{device.device_category}</span>

@@ -154,3 +154,30 @@ export function buildIpWebUrl(
   const scope = classifyIpScope(norm, new Set());
   return `${scope === "external" ? "https" : "http"}://${host}`;
 }
+
+export function buildShodanHostUrl(
+  rawAddr: string | null | undefined,
+  port?: number | null
+): string | null {
+  if (!rawAddr) return null;
+  const norm = normalizeIpString(rawAddr);
+  if (!norm || norm === "—" || norm === "*" || norm === "0.0.0.0" || norm === "::") {
+    return null;
+  }
+
+  const v4 = parseIpv4(norm);
+  const v6 = v4 ? null : parseIpv6FullGroups(norm);
+  if (!v4 && (!v6 || v6.every((g) => g === 0))) {
+    return null;
+  }
+
+  if (classifyIpScope(norm, new Set()) !== "external") {
+    return null;
+  }
+
+  const portAnchor =
+    port != null && Number.isInteger(port) && port > 0 && port <= 65535
+      ? `#${port}`
+      : "";
+  return `https://www.shodan.io/host/${norm}${portAnchor}`;
+}
