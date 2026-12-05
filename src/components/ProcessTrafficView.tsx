@@ -484,6 +484,7 @@ interface ProcessTrafficViewProps {
   onWindowChange: (win: TrafficWindow) => void;
   excludeLocal: boolean;
   onToggleExcludeLocal: () => void;
+  onRefresh: () => void;
   devices: DeviceInfo[];
   selfIps: ReadonlySet<string>;
   inspectorWidth: number;
@@ -500,6 +501,7 @@ export function ProcessTrafficView({
   onWindowChange,
   excludeLocal,
   onToggleExcludeLocal,
+  onRefresh,
   devices,
   selfIps,
   inspectorWidth,
@@ -513,6 +515,7 @@ export function ProcessTrafficView({
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [selectedPid, setSelectedPid] = useState<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const rowRefs = useRef<Map<number, HTMLTableRowElement>>(new Map());
 
   const lanByIp = useMemo(() => {
     const map = new Map<string, DeviceInfo>();
@@ -610,6 +613,90 @@ export function ProcessTrafficView({
       setSelectedPid(filteredProcs[0].pid);
     }
   }, [filteredProcs, selectedPid]);
+
+  useEffect(() => {
+    const procFilterByKey: Record<string, ProcFilterKey> = {
+      "1": "all",
+      "2": "active",
+      "3": "established",
+      "4": "listening",
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditing =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+
+      if (e.key === "Escape") {
+        if (isEditing && target) {
+          target.blur();
+        } else if (search) {
+          setSearch("");
+        }
+        return;
+      }
+
+      if (isEditing || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === "/") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      if (procFilterByKey[e.key]) {
+        e.preventDefault();
+        setFilter(procFilterByKey[e.key]);
+        return;
+      }
+
+      if (e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        onToggleExcludeLocal();
+        return;
+      }
+
+      if (e.key.toLowerCase() === "r") {
+        e.preventDefault();
+        onRefresh();
+        return;
+      }
+
+      if (
+        (e.key === "j" || e.key === "J" || e.key === "ArrowDown") &&
+        filteredProcs.length > 0
+      ) {
+        e.preventDefault();
+        const curPid = selectedProc?.pid ?? selectedPid;
+        const idx = filteredProcs.findIndex((p) => p.pid === curPid);
+        const nextIdx = idx < 0 ? 0 : Math.min(idx + 1, filteredProcs.length - 1);
+        const nextPid = filteredProcs[nextIdx].pid;
+        setSelectedPid(nextPid);
+        rowRefs.current.get(nextPid)?.scrollIntoView({ block: "nearest" });
+        return;
+      }
+
+      if (
+        (e.key === "k" || e.key === "K" || e.key === "ArrowUp") &&
+        filteredProcs.length > 0
+      ) {
+        e.preventDefault();
+        const curPid = selectedProc?.pid ?? selectedPid;
+        const idx = filteredProcs.findIndex((p) => p.pid === curPid);
+        const prevIdx = idx <= 0 ? 0 : idx - 1;
+        const prevPid = filteredProcs[prevIdx].pid;
+        setSelectedPid(prevPid);
+        rowRefs.current.get(prevPid)?.scrollIntoView({ block: "nearest" });
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [filteredProcs, selectedProc, selectedPid, search, onToggleExcludeLocal, onRefresh]);
 
   const is404 = Boolean(error && /404/.test(error));
 
@@ -813,6 +900,10 @@ export function ProcessTrafficView({
                   return (
                     <tr
                       key={proc.pid}
+                      ref={(el) => {
+                        if (el) rowRefs.current.set(proc.pid, el);
+                        else rowRefs.current.delete(proc.pid);
+                      }}
                       className={`device-row ${selected ? "selected" : ""}`}
                       onClick={() => setSelectedPid(proc.pid)}
                     >

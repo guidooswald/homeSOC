@@ -693,7 +693,7 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
   },
   hotkeyLegend: {
     title: "TERMINAL KEYBOARD SHORTCUTS",
-    body: "J/K or Arrow keys move selection · / focuses grep search · 1-6 switches view filters · B toggles left rail · T toggles live traffic chart · R reloads saved JSON · Esc clears.",
+    body: "P switches LAN/Processes · J/K or Arrow keys move row selection · / focuses grep · 1-6 (LAN) or 1-4 (Processes) switch filters · L toggles NO_LOCAL (Processes) · B toggles rail (LAN) · T toggles traffic chart · R reloads/refreshes · Esc clears.",
   },
   liveTraffic: {
     title: "LIVE NETWORK TRAFFIC MONITOR",

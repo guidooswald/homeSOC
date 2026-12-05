@@ -325,38 +325,30 @@ export function App() {
     }
   }, [procExcludeLocal]);
 
-  useEffect(() => {
-    let active = true;
-    const pollProcs = async () => {
-      try {
-        const snap = await getProcessTraffic(processWindow, procExcludeLocal);
-        if (active) {
-          setProcessSnapshot(snap);
-          setProcessError(null);
-        }
-      } catch (err) {
-        if (active) {
-          setProcessError(err instanceof Error ? err.message : String(err));
-        }
-      }
-    };
+  const refreshProcessTraffic = useCallback(async () => {
+    try {
+      const snap = await getProcessTraffic(processWindow, procExcludeLocal);
+      setProcessSnapshot(snap);
+      setProcessError(null);
+    } catch (err) {
+      setProcessError(err instanceof Error ? err.message : String(err));
+    }
+  }, [processWindow, procExcludeLocal]);
 
-    void pollProcs();
+  useEffect(() => {
+    void refreshProcessTraffic();
     if (activeView !== "processes") {
-      return () => {
-        active = false;
-      };
+      return;
     }
 
     const id = window.setInterval(() => {
-      void pollProcs();
+      void refreshProcessTraffic();
     }, 1000);
 
     return () => {
-      active = false;
       window.clearInterval(id);
     };
-  }, [activeView, processWindow, procExcludeLocal]);
+  }, [activeView, refreshProcessTraffic]);
 
   useEffect(() => {
     try {
@@ -757,13 +749,27 @@ export function App() {
       if (e.key === "Escape") {
         if (isEditing && target) {
           target.blur();
-        } else if (search) {
+        } else if (activeView === "lan" && search) {
           setSearch("");
         }
         return;
       }
 
-      if (isEditing) return;
+      if (isEditing || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        setTrafficOpen((prev) => !prev);
+        return;
+      }
+
+      if (e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        setActiveView((prev) => (prev === "lan" ? "processes" : "lan"));
+        return;
+      }
+
+      if (activeView !== "lan") return;
 
       if (e.key === "/") {
         e.preventDefault();
@@ -786,18 +792,6 @@ export function App() {
       if (e.key.toLowerCase() === "b") {
         e.preventDefault();
         setRailOpen((prev) => !prev);
-        return;
-      }
-
-      if (e.key.toLowerCase() === "t") {
-        e.preventDefault();
-        setTrafficOpen((prev) => !prev);
-        return;
-      }
-
-      if (e.key.toLowerCase() === "p") {
-        e.preventDefault();
-        setActiveView((prev) => (prev === "lan" ? "processes" : "lan"));
         return;
       }
 
@@ -825,7 +819,7 @@ export function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [filteredDevices, selectedDeviceId, search, handleLoadSaved]);
+  }, [activeView, filteredDevices, selectedDeviceId, search, handleLoadSaved]);
 
   const handleExportJson = async () => {
     setError(null);
@@ -983,6 +977,7 @@ export function App() {
           onWindowChange={setProcessWindow}
           excludeLocal={procExcludeLocal}
           onToggleExcludeLocal={() => setProcExcludeLocal((prev) => !prev)}
+          onRefresh={() => void refreshProcessTraffic()}
           devices={devices}
           selfIps={selfIps}
           inspectorWidth={procInspectorWidth}
@@ -1061,7 +1056,9 @@ export function App() {
         </div>
         <TuiTooltip {...FIELD_EXPLANATIONS.hotkeyLegend}>
           <div className="tui-status-right">
-            P PROCS · J/K NAV · / GREP · 1-6 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR
+            {activeView === "processes"
+              ? "P LAN · J/K NAV · / GREP · 1-4 FILTER · L NO_LOCAL · T TRAFFIC · R REFRESH · ESC CLR"
+              : "P PROCS · J/K NAV · / GREP · 1-6 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR"}
           </div>
         </TuiTooltip>
       </footer>
