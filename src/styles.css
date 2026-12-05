@@ -1499,7 +1499,22 @@ body,
 }
 
 .proc-col-5m {
-  width: 108px;
+  width: 138px;
+}
+
+.proc-5m-cell {
+  overflow: hidden;
+}
+
+.proc-5m-total,
+.proc-5m-subline {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proc-5m-subline {
+  font-size: 10px;
 }
 
 .proc-col-live {

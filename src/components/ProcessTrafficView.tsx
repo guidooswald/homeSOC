@@ -952,11 +952,11 @@ export function ProcessTrafficView({
                           </div>
                         </TuiTooltip>
                       </td>
-                      <td className="text-right">
-                        <div className="mono-strong amber">
+                      <td className="text-right proc-5m-cell">
+                        <div className="mono-strong amber proc-5m-total">
                           {formatBytes(proc.total_5m_bytes)}
                         </div>
-                        <div className="device-subline">
+                        <div className="device-subline proc-5m-subline">
                           <span className="traffic-in">▼{formatBytes(proc.total_5m_rx_bytes)}</span>{" "}
                           <span className="traffic-out">▲{formatBytes(proc.total_5m_tx_bytes)}</span>
                         </div>
