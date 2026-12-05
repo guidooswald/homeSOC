@@ -349,7 +349,14 @@ export function DeviceDetailPanel({
         {investigationResult && (
           <div className="section-card dossier-card">
             <div className="section-title">
-              <span>-- DEEP_INVESTIGATION_DOSSIER</span>
+              <span>
+                -- DEEP_INVESTIGATION_DOSSIER
+                {investigatingDeviceId === device.id ? (
+                  <span style={{ color: "var(--accent-bright)", marginLeft: 8 }}>
+                    [STREAMING_LIVE]
+                  </span>
+                ) : null}
+              </span>
               <span className="muted" style={{ fontWeight: 400 }}>
                 {investigationResult.ports_scanned.toLocaleString()} PORTS ·{" "}
                 {investigationResult.open_ports.length} OPEN ·{" "}
@@ -357,6 +364,23 @@ export function DeviceDetailPanel({
                 {investigationResult.cancelled ? " · ABORTED" : ""}
               </span>
             </div>
+
+            {investigatingDeviceId === device.id &&
+              investigationResult.open_ports.length > 0 &&
+              (investigationResult.port_insights?.length ?? 0) === 0 && (
+                <div style={{ marginBottom: 10 }}>
+                  <div className="dossier-subhead">
+                    LIVE_DISCOVERED_PORTS ({investigationResult.open_ports.length})
+                  </div>
+                  <div className="hypothesis-evidence">
+                    {investigationResult.open_ports.map((p) => (
+                      <span key={p.port} className="tag">
+                        {p.port}/{p.service}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
 
             {investigationResult.hypotheses.length > 0 && (
               <div style={{ marginBottom: 10 }}>

@@ -18,8 +18,8 @@ use tokio_rustls::TlsConnector;
 use crate::dhcp_sniffer::DhcpMonitor;
 use crate::models::{
     DeepInvestigationProgress, DeepInvestigationRequest, DeepInvestigationResult, DeviceHypothesis,
-    DhcpFingerprint, HttpDeepFingerprint, OnlineMacLookup, PortInfo, SecurityFinding, SmbInfo,
-    SnmpInfo, UnicastMdnsProbe, WebIntelItem, WsDiscoveryInfo,
+    DhcpFingerprint, HttpDeepFingerprint, NetbiosInfo, OnlineMacLookup, PortInfo, SecurityFinding,
+    SmbInfo, SnmpInfo, UnicastMdnsProbe, WebIntelItem, WsDiscoveryInfo,
 };
 use crate::scanner::arp::{icmp_ping, infer_os_from_ttl};
 use crate::scanner::mobile_id;
@@ -65,6 +65,96 @@ fn clear_investigation_cancel(device_id: &str, token: &Arc<AtomicBool>) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_investigation_snapshot(
+    req: &DeepInvestigationRequest,
+    target_ip: Ipv4Addr,
+    started_at: &str,
+    elapsed_ms: u64,
+    cancelled: bool,
+    ports_scanned: u32,
+    open_ports: &[PortInfo],
+    reverse_dns: Option<&str>,
+    ping_rtt_ms: Option<u32>,
+    ping_ttl: Option<u8>,
+    os_hint: Option<&str>,
+    netbios: Option<&NetbiosInfo>,
+    snmp: Option<&SnmpInfo>,
+    ws_discovery: Option<&WsDiscoveryInfo>,
+    smb: Option<&SmbInfo>,
+    http_fingerprints: &[HttpDeepFingerprint],
+    mac_lookup: Option<&OnlineMacLookup>,
+    web_intel: &[WebIntelItem],
+    port_insights: &[crate::models::PortInsight],
+    gateway_ptr: Option<&str>,
+    unicast_mdns: Option<&UnicastMdnsProbe>,
+    dhcp: Option<&DhcpFingerprint>,
+    probe_notes: &[String],
+) -> DeepInvestigationResult {
+    let hypotheses = synthesize_hypotheses(
+        req,
+        open_ports,
+        http_fingerprints,
+        snmp,
+        ws_discovery,
+        smb,
+        os_hint,
+        mac_lookup,
+        web_intel,
+        unicast_mdns,
+        dhcp,
+    );
+
+    let suggested_category = hypotheses
+        .first()
+        .filter(|h| h.confidence >= 55)
+        .map(|h| h.category.clone());
+
+    let mut findings = crate::scanner::build_findings(
+        req.is_gateway,
+        req.is_randomized_mac,
+        req.trust_status,
+        open_ports,
+    );
+    findings.extend(build_deep_findings(
+        snmp,
+        smb,
+        ws_discovery,
+        http_fingerprints,
+        open_ports,
+    ));
+
+    DeepInvestigationResult {
+        device_id: req.device_id.clone(),
+        ip: target_ip.to_string(),
+        started_at: started_at.to_string(),
+        finished_at: Utc::now().to_rfc3339(),
+        duration_ms: elapsed_ms,
+        cancelled,
+        ports_scanned,
+        open_ports: open_ports.to_vec(),
+        reverse_dns: reverse_dns.map(str::to_string),
+        ping_rtt_ms,
+        ping_ttl,
+        os_hint: os_hint.map(str::to_string),
+        netbios: netbios.cloned(),
+        snmp: snmp.cloned(),
+        ws_discovery: ws_discovery.cloned(),
+        smb: smb.cloned(),
+        http_fingerprints: http_fingerprints.to_vec(),
+        mac_lookup: mac_lookup.cloned(),
+        web_intel: web_intel.to_vec(),
+        hypotheses,
+        suggested_category,
+        port_insights: port_insights.to_vec(),
+        gateway_ptr: gateway_ptr.map(str::to_string),
+        unicast_mdns: unicast_mdns.cloned(),
+        dhcp: dhcp.cloned(),
+        findings,
+        probe_notes: probe_notes.to_vec(),
+    }
+}
+
 pub async fn run_deep_investigation<F>(
     req: DeepInvestigationRequest,
     cancel: Arc<AtomicBool>,
@@ -83,192 +173,27 @@ where
     let started_at = Utc::now().to_rfc3339();
     let timer = Instant::now();
     let mut probe_notes: Vec<String> = Vec::new();
+    let mut open_ports: Vec<PortInfo> = Vec::new();
+    let mut http_fingerprints: Vec<HttpDeepFingerprint> = Vec::new();
+    let mut port_insights: Vec<crate::models::PortInsight> = Vec::new();
 
+    // Stage 1: Fast LAN protocol & mobile identity probes (~1s)
     on_progress(DeepInvestigationProgress {
         device_id: req.device_id.clone(),
-        stage: "port_sweep".to_string(),
-        message: format!("Scanning all 65,535 TCP ports on {target_ip}..."),
+        stage: "protocol_probes".to_string(),
+        message: "Probing SNMP v2c, WS-Discovery/ONVIF, SMB2, NetBIOS, ICMP & mobile signals..."
+            .to_string(),
         percent: 2,
         ports_scanned: 0,
         total_ports: 65535,
         open_ports_found: 0,
+        partial: None,
     });
 
-    // Stage 1: Full 65,535 TCP port sweep using 512 worker tasks
-    let next_port = Arc::new(AtomicU32::new(1));
-    let scanned_count = Arc::new(AtomicU32::new(0));
-    let open_ports_live = Arc::new(AtomicUsize::new(0));
-    let open_port_list = Arc::new(Mutex::new(Vec::<u16>::new()));
-
-    let worker_count = 512usize;
-    let mut handles = Vec::with_capacity(worker_count);
-    for _ in 0..worker_count {
-        let next_port = next_port.clone();
-        let scanned_count = scanned_count.clone();
-        let open_ports_live = open_ports_live.clone();
-        let open_port_list = open_port_list.clone();
-        let cancel = cancel.clone();
-
-        handles.push(tokio::spawn(async move {
-            loop {
-                if cancel.load(Ordering::Relaxed) {
-                    break;
-                }
-                let p = next_port.fetch_add(1, Ordering::Relaxed);
-                if p > 65535 {
-                    break;
-                }
-                let port = p as u16;
-                let addr = SocketAddr::new(IpAddr::V4(target_ip), port);
-                if let Ok(Ok(stream)) =
-                    tokio::time::timeout(Duration::from_millis(180), TcpStream::connect(addr)).await
-                {
-                    drop(stream);
-                    open_ports_live.fetch_add(1, Ordering::Relaxed);
-                    if let Ok(mut guard) = open_port_list.lock() {
-                        guard.push(port);
-                    }
-                }
-                scanned_count.fetch_add(1, Ordering::Relaxed);
-            }
-        }));
-    }
-
-    let mut last_reported = 0u32;
-    loop {
-        if handles.iter().all(|h| h.is_finished()) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        let done = scanned_count.load(Ordering::Relaxed).min(65535);
-        let open_now = open_ports_live.load(Ordering::Relaxed);
-        if done.saturating_sub(last_reported) >= 2048 || cancel.load(Ordering::Relaxed) {
-            last_reported = done;
-            let pct = 2 + ((done as f64 / 65535.0) * 66.0).round() as u8;
-            on_progress(DeepInvestigationProgress {
-                device_id: req.device_id.clone(),
-                stage: "port_sweep".to_string(),
-                message: format!("TCP sweep {done}/65,535 ({open_now} open)"),
-                percent: pct.min(68),
-                ports_scanned: done,
-                total_ports: 65535,
-                open_ports_found: open_now,
-            });
-        }
-    }
-
-    for h in handles {
-        let _ = h.await;
-    }
-
-    let ports_scanned = scanned_count.load(Ordering::Relaxed).min(65535);
-    let cancelled = cancel.load(Ordering::Relaxed);
-    let mut discovered_ports = open_port_list
-        .lock()
-        .map(|g| g.clone())
-        .unwrap_or_default();
-    discovered_ports.sort_unstable();
-    discovered_ports.dedup();
-
-    on_progress(DeepInvestigationProgress {
-        device_id: req.device_id.clone(),
-        stage: "service_probe".to_string(),
-        message: format!(
-            "Probing banners, TLS certificates & HTTP fingerprints ({} open ports)...",
-            discovered_ports.len()
-        ),
-        percent: 70,
-        ports_scanned,
-        total_ports: 65535,
-        open_ports_found: discovered_ports.len(),
-    });
-
-    // Stage 2: Deep probe on every discovered open port (capped at 128)
-    let mut open_ports: Vec<PortInfo> = Vec::new();
-    let mut http_fingerprints: Vec<HttpDeepFingerprint> = Vec::new();
-
-    if !cancelled {
-        let max_probe_ports = 128usize;
-        if discovered_ports.len() > max_probe_ports {
-            probe_notes.push(format!(
-                "Open ports truncated for banner/HTTP deep probing ({} found, probed first {}).",
-                discovered_ports.len(),
-                max_probe_ports
-            ));
-        }
-
-        let probe_targets: Vec<u16> = discovered_ports.iter().copied().take(max_probe_ports).collect();
-        let probe_sem = Arc::new(tokio::sync::Semaphore::new(24));
-        let mut port_tasks = Vec::with_capacity(probe_targets.len());
-
-        for port in probe_targets {
-            let sem = probe_sem.clone();
-            let cancel = cancel.clone();
-            port_tasks.push(tokio::spawn(async move {
-                let _permit = sem.acquire().await.ok()?;
-                if cancel.load(Ordering::Relaxed) {
-                    return None;
-                }
-                Some(deep_probe_single_port(target_ip, port).await)
-            }));
-        }
-
-        for task in port_tasks {
-            if let Ok(Some(info)) = task.await {
-                open_ports.push(info);
-            }
-        }
-        open_ports.sort_by_key(|p| p.port);
-
-        let http_ports: Vec<(u16, bool)> = open_ports
-            .iter()
-            .filter(|p| {
-                p.http_status.is_some()
-                    || is_http_port(p.port)
-                    || is_tls_port(p.port) && p.tls.is_some()
-            })
-            .take(8)
-            .map(|p| (p.port, is_tls_port(p.port) || p.tls.is_some()))
-            .collect();
-
-        if !http_ports.is_empty() && !cancel.load(Ordering::Relaxed) {
-            let mut http_tasks = Vec::with_capacity(http_ports.len());
-            for (port, use_tls) in http_ports {
-                http_tasks.push(tokio::spawn(async move {
-                    probe_http_deep(target_ip, port, use_tls).await
-                }));
-            }
-            for task in http_tasks {
-                if let Ok(Some(fp)) = task.await {
-                    http_fingerprints.push(fp);
-                }
-            }
-            http_fingerprints.sort_by_key(|f| f.port);
-        }
-    }
-
-    on_progress(DeepInvestigationProgress {
-        device_id: req.device_id.clone(),
-        stage: "protocol_probes".to_string(),
-        message: "Probing SNMP v2c, WS-Discovery/ONVIF, SMB2, NetBIOS, ICMP & PTR...".to_string(),
-        percent: 84,
-        ports_scanned,
-        total_ports: 65535,
-        open_ports_found: open_ports.len(),
-    });
-
-    // Stage 3: Additional LAN protocol fingerprinting concurrently
-    let has_445 = discovered_ports.contains(&445);
-    let (snmp, ws_discovery, smb, ping_res, rdns, nb_fresh) = if !cancelled {
+    let (snmp, ws_discovery, smb, ping_res, rdns, nb_fresh) = if !cancel.load(Ordering::Relaxed) {
         let snmp_fut = probe_snmp_v2c(target_ip);
         let wsd_fut = probe_ws_discovery(target_ip);
-        let smb_fut = async {
-            if has_445 {
-                probe_smb2_negotiate(target_ip).await
-            } else {
-                None
-            }
-        };
+        let smb_fut = probe_smb2_negotiate(target_ip);
         let ping_fut = tokio::task::spawn_blocking(move || icmp_ping(target_ip, 800));
         let dns_fut = tokio::task::spawn_blocking(move || {
             dns_lookup::lookup_addr(&IpAddr::V4(target_ip))
@@ -367,18 +292,57 @@ where
         unicast_mdns = umdns_res;
     }
 
+    let snap_stage1 = build_investigation_snapshot(
+        &req,
+        target_ip,
+        &started_at,
+        timer.elapsed().as_millis() as u64,
+        cancel.load(Ordering::Relaxed),
+        0,
+        &open_ports,
+        reverse_dns.as_deref(),
+        ping_rtt_ms,
+        ping_ttl,
+        os_hint.as_deref(),
+        netbios.as_ref(),
+        snmp.as_ref(),
+        ws_discovery.as_ref(),
+        smb.as_ref(),
+        &http_fingerprints,
+        None,
+        &[],
+        &port_insights,
+        gateway_ptr.as_deref(),
+        unicast_mdns.as_ref(),
+        dhcp.as_ref(),
+        &probe_notes,
+    );
+
+    on_progress(DeepInvestigationProgress {
+        device_id: req.device_id.clone(),
+        stage: "protocol_probes".to_string(),
+        message: "LAN protocol & mobile probes complete — streaming initial dossier..."
+            .to_string(),
+        percent: 14,
+        ports_scanned: 0,
+        total_ports: 65535,
+        open_ports_found: 0,
+        partial: Some(Box::new(snap_stage1)),
+    });
+
+    // Stage 2: Fast Internet OSINT lookups (~1-2s)
     on_progress(DeepInvestigationProgress {
         device_id: req.device_id.clone(),
         stage: "web_intel".to_string(),
         message: "Querying online MAC registry, DuckDuckGo, Wikipedia & Wikidata...".to_string(),
-        percent: 90,
-        ports_scanned,
+        percent: 16,
+        ports_scanned: 0,
         total_ports: 65535,
-        open_ports_found: open_ports.len(),
+        open_ports_found: 0,
+        partial: None,
     });
 
-    // Stage 4: Internet OSINT lookups (privacy-safe hardware/product queries only)
-    let (mac_lookup, web_intel, intel_notes) = if !cancel.load(Ordering::Relaxed) {
+    let (mut mac_lookup, mut web_intel, intel_notes) = if !cancel.load(Ordering::Relaxed) {
         query_internet_intel(
             &req,
             &open_ports,
@@ -392,8 +356,314 @@ where
     };
     probe_notes.extend(intel_notes);
 
-    let (port_insights, port_notes) = if !cancel.load(Ordering::Relaxed) && !open_ports.is_empty()
-    {
+    let snap_stage2 = build_investigation_snapshot(
+        &req,
+        target_ip,
+        &started_at,
+        timer.elapsed().as_millis() as u64,
+        cancel.load(Ordering::Relaxed),
+        0,
+        &open_ports,
+        reverse_dns.as_deref(),
+        ping_rtt_ms,
+        ping_ttl,
+        os_hint.as_deref(),
+        netbios.as_ref(),
+        snmp.as_ref(),
+        ws_discovery.as_ref(),
+        smb.as_ref(),
+        &http_fingerprints,
+        mac_lookup.as_ref(),
+        &web_intel,
+        &port_insights,
+        gateway_ptr.as_deref(),
+        unicast_mdns.as_ref(),
+        dhcp.as_ref(),
+        &probe_notes,
+    );
+
+    on_progress(DeepInvestigationProgress {
+        device_id: req.device_id.clone(),
+        stage: "web_intel".to_string(),
+        message: format!(
+            "Internet intel ready ({} match(es)). Starting 65,535-port TCP sweep...",
+            web_intel.len()
+        ),
+        percent: 28,
+        ports_scanned: 0,
+        total_ports: 65535,
+        open_ports_found: 0,
+        partial: Some(Box::new(snap_stage2)),
+    });
+
+    // Stage 3: Full 65,535 TCP port sweep using 512 worker tasks
+    let next_port = Arc::new(AtomicU32::new(1));
+    let scanned_count = Arc::new(AtomicU32::new(0));
+    let open_ports_live = Arc::new(AtomicUsize::new(0));
+    let open_port_list = Arc::new(Mutex::new(Vec::<u16>::new()));
+
+    let worker_count = 512usize;
+    let mut handles = Vec::with_capacity(worker_count);
+    for _ in 0..worker_count {
+        let next_port = next_port.clone();
+        let scanned_count = scanned_count.clone();
+        let open_ports_live = open_ports_live.clone();
+        let open_port_list = open_port_list.clone();
+        let cancel = cancel.clone();
+
+        handles.push(tokio::spawn(async move {
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let p = next_port.fetch_add(1, Ordering::Relaxed);
+                if p > 65535 {
+                    break;
+                }
+                let port = p as u16;
+                let addr = SocketAddr::new(IpAddr::V4(target_ip), port);
+                if let Ok(Ok(stream)) =
+                    tokio::time::timeout(Duration::from_millis(180), TcpStream::connect(addr)).await
+                {
+                    drop(stream);
+                    open_ports_live.fetch_add(1, Ordering::Relaxed);
+                    if let Ok(mut guard) = open_port_list.lock() {
+                        guard.push(port);
+                    }
+                }
+                scanned_count.fetch_add(1, Ordering::Relaxed);
+            }
+        }));
+    }
+
+    let mut last_reported = 0u32;
+    let mut last_open_reported = 0usize;
+    loop {
+        if handles.iter().all(|h| h.is_finished()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let done = scanned_count.load(Ordering::Relaxed).min(65535);
+        let open_now = open_ports_live.load(Ordering::Relaxed);
+        let has_new_open = open_now > last_open_reported;
+
+        if has_new_open || done.saturating_sub(last_reported) >= 2048 || cancel.load(Ordering::Relaxed)
+        {
+            last_reported = done;
+            let pct = 30 + ((done as f64 / 65535.0) * 54.0).round() as u8;
+
+            let partial = if has_new_open {
+                last_open_reported = open_now;
+                let mut live_nums = open_port_list
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                live_nums.sort_unstable();
+                live_nums.dedup();
+                open_ports = live_nums
+                    .iter()
+                    .map(|&port| PortInfo {
+                        port,
+                        protocol: "tcp".to_string(),
+                        service: service_name(port).to_string(),
+                        banner: None,
+                        http_status: None,
+                        http_server: None,
+                        http_title: None,
+                        tls: None,
+                        risk_note: port_risk_note(port).map(str::to_string),
+                    })
+                    .collect();
+
+                Some(Box::new(build_investigation_snapshot(
+                    &req,
+                    target_ip,
+                    &started_at,
+                    timer.elapsed().as_millis() as u64,
+                    cancel.load(Ordering::Relaxed),
+                    done,
+                    &open_ports,
+                    reverse_dns.as_deref(),
+                    ping_rtt_ms,
+                    ping_ttl,
+                    os_hint.as_deref(),
+                    netbios.as_ref(),
+                    snmp.as_ref(),
+                    ws_discovery.as_ref(),
+                    smb.as_ref(),
+                    &http_fingerprints,
+                    mac_lookup.as_ref(),
+                    &web_intel,
+                    &port_insights,
+                    gateway_ptr.as_deref(),
+                    unicast_mdns.as_ref(),
+                    dhcp.as_ref(),
+                    &probe_notes,
+                )))
+            } else {
+                None
+            };
+
+            on_progress(DeepInvestigationProgress {
+                device_id: req.device_id.clone(),
+                stage: "port_sweep".to_string(),
+                message: format!("TCP sweep {done}/65,535 ({open_now} open)"),
+                percent: pct.min(84),
+                ports_scanned: done,
+                total_ports: 65535,
+                open_ports_found: open_now,
+                partial,
+            });
+        }
+    }
+
+    for h in handles {
+        let _ = h.await;
+    }
+
+    let ports_scanned = scanned_count.load(Ordering::Relaxed).min(65535);
+    let cancelled = cancel.load(Ordering::Relaxed);
+    let mut discovered_ports = open_port_list
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    discovered_ports.sort_unstable();
+    discovered_ports.dedup();
+
+    // Ensure open_ports reflects any ports found right at the end of the sweep (including on cancel)
+    open_ports = discovered_ports
+        .iter()
+        .map(|&port| PortInfo {
+            port,
+            protocol: "tcp".to_string(),
+            service: service_name(port).to_string(),
+            banner: None,
+            http_status: None,
+            http_server: None,
+            http_title: None,
+            tls: None,
+            risk_note: port_risk_note(port).map(str::to_string),
+        })
+        .collect();
+
+    // Stage 4: Deep probe on every discovered open port (capped at 128)
+    if !cancelled && !discovered_ports.is_empty() {
+        on_progress(DeepInvestigationProgress {
+            device_id: req.device_id.clone(),
+            stage: "service_probe".to_string(),
+            message: format!(
+                "Probing banners, TLS certificates & HTTP fingerprints ({} open ports)...",
+                discovered_ports.len()
+            ),
+            percent: 85,
+            ports_scanned,
+            total_ports: 65535,
+            open_ports_found: discovered_ports.len(),
+            partial: None,
+        });
+
+        let max_probe_ports = 128usize;
+        if discovered_ports.len() > max_probe_ports {
+            probe_notes.push(format!(
+                "Open ports truncated for banner/HTTP deep probing ({} found, probed first {}).",
+                discovered_ports.len(),
+                max_probe_ports
+            ));
+        }
+
+        let probe_targets: Vec<u16> = discovered_ports.iter().copied().take(max_probe_ports).collect();
+        let probe_sem = Arc::new(tokio::sync::Semaphore::new(24));
+        let mut port_tasks = Vec::with_capacity(probe_targets.len());
+
+        for port in probe_targets {
+            let sem = probe_sem.clone();
+            let cancel = cancel.clone();
+            port_tasks.push(tokio::spawn(async move {
+                let _permit = sem.acquire().await.ok()?;
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                Some(deep_probe_single_port(target_ip, port).await)
+            }));
+        }
+
+        let mut probed_ports = Vec::new();
+        for task in port_tasks {
+            if let Ok(Some(info)) = task.await {
+                probed_ports.push(info);
+            }
+        }
+        if !probed_ports.is_empty() {
+            probed_ports.sort_by_key(|p| p.port);
+            open_ports = probed_ports;
+        }
+
+        let http_ports: Vec<(u16, bool)> = open_ports
+            .iter()
+            .filter(|p| {
+                p.http_status.is_some()
+                    || is_http_port(p.port)
+                    || (is_tls_port(p.port) && p.tls.is_some())
+            })
+            .take(8)
+            .map(|p| (p.port, is_tls_port(p.port) || p.tls.is_some()))
+            .collect();
+
+        if !http_ports.is_empty() && !cancel.load(Ordering::Relaxed) {
+            let mut http_tasks = Vec::with_capacity(http_ports.len());
+            for (port, use_tls) in http_ports {
+                http_tasks.push(tokio::spawn(async move {
+                    probe_http_deep(target_ip, port, use_tls).await
+                }));
+            }
+            for task in http_tasks {
+                if let Ok(Some(fp)) = task.await {
+                    http_fingerprints.push(fp);
+                }
+            }
+            http_fingerprints.sort_by_key(|f| f.port);
+        }
+
+        let snap_stage4 = build_investigation_snapshot(
+            &req,
+            target_ip,
+            &started_at,
+            timer.elapsed().as_millis() as u64,
+            cancel.load(Ordering::Relaxed),
+            ports_scanned,
+            &open_ports,
+            reverse_dns.as_deref(),
+            ping_rtt_ms,
+            ping_ttl,
+            os_hint.as_deref(),
+            netbios.as_ref(),
+            snmp.as_ref(),
+            ws_discovery.as_ref(),
+            smb.as_ref(),
+            &http_fingerprints,
+            mac_lookup.as_ref(),
+            &web_intel,
+            &port_insights,
+            gateway_ptr.as_deref(),
+            unicast_mdns.as_ref(),
+            dhcp.as_ref(),
+            &probe_notes,
+        );
+
+        on_progress(DeepInvestigationProgress {
+            device_id: req.device_id.clone(),
+            stage: "service_probe".to_string(),
+            message: "Banners & HTTP fingerprints captured — analyzing open ports...".to_string(),
+            percent: 91,
+            ports_scanned,
+            total_ports: 65535,
+            open_ports_found: open_ports.len(),
+            partial: Some(Box::new(snap_stage4)),
+        });
+    }
+
+    // Stage 5: Open port intelligence & supplemental web intel
+    if !cancel.load(Ordering::Relaxed) && !open_ports.is_empty() {
         on_progress(DeepInvestigationProgress {
             device_id: req.device_id.clone(),
             stage: "port_intel".to_string(),
@@ -405,8 +675,9 @@ where
             ports_scanned,
             total_ports: 65535,
             open_ports_found: open_ports.len(),
+            partial: None,
         });
-        crate::port_intel::analyze_open_ports(
+        let (analyzed, port_notes) = crate::port_intel::analyze_open_ports(
             &req,
             &open_ports,
             &http_fingerprints,
@@ -415,117 +686,93 @@ where
             os_hint.as_deref(),
             mac_lookup.as_ref(),
         )
-        .await
-    } else {
-        (Vec::new(), Vec::new())
-    };
-    probe_notes.extend(port_notes);
+        .await;
+        port_insights = analyzed;
+        probe_notes.extend(port_notes);
 
-    for p in &mut open_ports {
-        if p.service == "TCP Service" {
-            if let Some(ins) = port_insights.iter().find(|i| i.port == p.port && i.confidence >= 60)
-            {
-                p.service = ins.best_guess.clone();
+        for p in &mut open_ports {
+            if p.service == "TCP Service" {
+                if let Some(ins) = port_insights.iter().find(|i| i.port == p.port && i.confidence >= 60)
+                {
+                    p.service = ins.best_guess.clone();
+                }
+            }
+        }
+
+        // If early Stage 2 had no product strings to search, leverage newly discovered HTTP/SSH banners.
+        if web_intel.is_empty()
+            && !cancel.load(Ordering::Relaxed)
+            && (!http_fingerprints.is_empty()
+                || open_ports
+                    .iter()
+                    .any(|p| p.banner.as_deref().is_some_and(|b| b.contains("SSH-"))))
+        {
+            let (ml2, wi2, _) = query_internet_intel(
+                &req,
+                &open_ports,
+                &http_fingerprints,
+                snmp.as_ref(),
+                ws_discovery.as_ref(),
+            )
+            .await;
+            if mac_lookup.is_none() {
+                mac_lookup = ml2;
+            }
+            if !wi2.is_empty() {
+                web_intel = wi2;
             }
         }
     }
 
-    on_progress(DeepInvestigationProgress {
-        device_id: req.device_id.clone(),
-        stage: "synthesizing".to_string(),
-        message: "Synthesizing ranked device hypotheses & security findings...".to_string(),
-        percent: 97,
-        ports_scanned,
-        total_ports: 65535,
-        open_ports_found: open_ports.len(),
-    });
-
-    // Stage 5: Hypothesis correlation & findings
-    let hypotheses = synthesize_hypotheses(
+    let final_cancelled = cancel.load(Ordering::Relaxed);
+    let final_result = build_investigation_snapshot(
         &req,
+        target_ip,
+        &started_at,
+        timer.elapsed().as_millis() as u64,
+        final_cancelled,
+        ports_scanned,
         &open_ports,
-        &http_fingerprints,
+        reverse_dns.as_deref(),
+        ping_rtt_ms,
+        ping_ttl,
+        os_hint.as_deref(),
+        netbios.as_ref(),
         snmp.as_ref(),
         ws_discovery.as_ref(),
         smb.as_ref(),
-        os_hint.as_deref(),
+        &http_fingerprints,
         mac_lookup.as_ref(),
         &web_intel,
+        &port_insights,
+        gateway_ptr.as_deref(),
         unicast_mdns.as_ref(),
         dhcp.as_ref(),
+        &probe_notes,
     );
-
-    let suggested_category = hypotheses
-        .first()
-        .filter(|h| h.confidence >= 55)
-        .map(|h| h.category.clone());
-
-    let mut findings = crate::scanner::build_findings(
-        req.is_gateway,
-        req.is_randomized_mac,
-        req.trust_status,
-        &open_ports,
-    );
-    findings.extend(build_deep_findings(
-        snmp.as_ref(),
-        smb.as_ref(),
-        ws_discovery.as_ref(),
-        &http_fingerprints,
-        &open_ports,
-    ));
-
-    let finished_at = Utc::now().to_rfc3339();
-    let duration_ms = timer.elapsed().as_millis() as u64;
 
     clear_investigation_cancel(&req.device_id, &cancel);
 
     on_progress(DeepInvestigationProgress {
         device_id: req.device_id.clone(),
-        stage: if cancelled { "cancelled" } else { "complete" }.to_string(),
-        message: if cancelled {
+        stage: if final_cancelled { "cancelled" } else { "complete" }.to_string(),
+        message: if final_cancelled {
             format!("Investigation cancelled after {ports_scanned} ports.")
         } else {
             format!(
                 "Deep investigation complete: {} open ports, {} hypotheses.",
-                open_ports.len(),
-                hypotheses.len()
+                final_result.open_ports.len(),
+                final_result.hypotheses.len()
             )
         },
         percent: 100,
         ports_scanned,
         total_ports: 65535,
-        open_ports_found: open_ports.len(),
+        open_ports_found: final_result.open_ports.len(),
+        partial: Some(Box::new(final_result.clone())),
     });
 
-    Ok(DeepInvestigationResult {
-        device_id: req.device_id,
-        ip: target_ip.to_string(),
-        started_at,
-        finished_at,
-        duration_ms,
-        cancelled,
-        ports_scanned,
-        open_ports,
-        reverse_dns,
-        ping_rtt_ms,
-        ping_ttl,
-        os_hint,
-        netbios,
-        snmp,
-        ws_discovery,
-        smb,
-        http_fingerprints,
-        mac_lookup,
-        web_intel,
-        hypotheses,
-        suggested_category,
-        port_insights,
-        gateway_ptr,
-        unicast_mdns,
-        dhcp,
-        findings,
-        probe_notes,
-    })
+    Ok(final_result)
 }
 
 async fn deep_probe_single_port(ip: Ipv4Addr, port: u16) -> PortInfo {
@@ -1291,7 +1538,7 @@ pub fn parse_smb2_negotiate_response(frame: &[u8]) -> Option<SmbInfo> {
 
 async fn probe_smb2_negotiate(ip: Ipv4Addr) -> Option<SmbInfo> {
     let addr = SocketAddr::new(IpAddr::V4(ip), 445);
-    let mut stream = tokio::time::timeout(Duration::from_millis(900), TcpStream::connect(addr))
+    let mut stream = tokio::time::timeout(Duration::from_millis(450), TcpStream::connect(addr))
         .await
         .ok()?
         .ok()?;

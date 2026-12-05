@@ -171,6 +171,61 @@ function deviceFromStoredRecord(rec: StoredDeviceRecord): DeviceInfo {
   );
 }
 
+function mergeInvestigationIntoDevice(
+  d: DeviceInfo,
+  result: DeepInvestigationResult
+): DeviceInfo {
+  const mergedPortsMap = new Map<number, PortInfo>();
+  if (result.cancelled || result.ports_scanned < 65535) {
+    for (const p of d.open_ports) mergedPortsMap.set(p.port, p);
+  }
+  for (const p of result.open_ports) {
+    mergedPortsMap.set(p.port, p);
+  }
+  const mergedPorts = Array.from(mergedPortsMap.values()).sort(
+    (a, b) => a.port - b.port
+  );
+
+  const resolvedHostname =
+    d.hostname ||
+    result.gateway_ptr ||
+    result.dhcp?.hostname ||
+    result.reverse_dns ||
+    d.hostname;
+  const resolvedMdnsHost =
+    d.mdns_hostname || result.unicast_mdns?.hostname || d.mdns_hostname;
+  const recoveredName =
+    result.unicast_mdns?.friendly_name ||
+    (resolvedMdnsHost ? resolvedMdnsHost.replace(/\.local$/i, "") : null) ||
+    result.dhcp?.hostname ||
+    result.gateway_ptr;
+  const isFallbackLabel =
+    !d.custom_name &&
+    (d.display_name === d.ip ||
+      d.display_name.includes(`(${d.ip})`) ||
+      d.display_name.startsWith("Private / Randomized"));
+
+  return {
+    ...d,
+    vendor: d.vendor || result.mac_lookup?.company || d.vendor,
+    hostname: resolvedHostname,
+    mdns_hostname: resolvedMdnsHost,
+    display_name:
+      isFallbackLabel && recoveredName ? recoveredName : d.display_name,
+    os_hint: result.os_hint || d.os_hint,
+    latency_ms: result.ping_rtt_ms ?? d.latency_ms,
+    ttl: result.ping_ttl ?? d.ttl,
+    netbios: result.netbios ?? d.netbios,
+    dhcp: result.dhcp ?? d.dhcp,
+    unicast_mdns: result.unicast_mdns ?? d.unicast_mdns,
+    open_ports: mergedPorts,
+    findings:
+      result.findings.length > 0 || !result.cancelled
+        ? result.findings
+        : d.findings,
+  };
+}
+
 const HOTKEY_FILTERS: Record<string, FilterKey> = {
   "1": "all",
   "2": "unknown",
@@ -550,7 +605,20 @@ export function App() {
     let active = true;
     let unlisten: (() => void) | undefined;
     subscribeInvestigationProgress((prog) => {
-      if (active) setInvestigationProgress(prog);
+      if (!active) return;
+      setInvestigationProgress(prog);
+      const snap = prog.partial;
+      if (snap) {
+        setInvestigationsByDevice((prev) => ({
+          ...prev,
+          [prog.device_id]: snap,
+        }));
+        setDevices((prev) =>
+          prev.map((d) =>
+            d.id === prog.device_id ? mergeInvestigationIntoDevice(d, snap) : d
+          )
+        );
+      }
     }).then((fn) => {
       if (active) {
         unlisten = fn;
@@ -699,9 +767,9 @@ export function App() {
     setInvestigationError(null);
     setInvestigationProgress({
       device_id: device.id,
-      stage: "port_sweep",
-      message: `Launching 65,535-port deep investigation on ${device.ip}...`,
-      percent: 1,
+      stage: "protocol_probes",
+      message: `Probing SNMP, WS-Discovery, SMB2, ICMP, PTR & mobile signals on ${device.ip}...`,
+      percent: 2,
       ports_scanned: 0,
       total_ports: 65535,
       open_ports_found: 0,
@@ -732,57 +800,9 @@ export function App() {
       }));
 
       setDevices((prev) =>
-        prev.map((d) => {
-          if (d.id !== device.id) return d;
-          const mergedPortsMap = new Map<number, PortInfo>();
-          if (result.cancelled) {
-            for (const p of d.open_ports) mergedPortsMap.set(p.port, p);
-          }
-          for (const p of result.open_ports) {
-            mergedPortsMap.set(p.port, p);
-          }
-          const mergedPorts = Array.from(mergedPortsMap.values()).sort(
-            (a, b) => a.port - b.port
-          );
-          const resolvedHostname =
-            d.hostname ||
-            result.gateway_ptr ||
-            result.dhcp?.hostname ||
-            result.reverse_dns ||
-            d.hostname;
-          const resolvedMdnsHost =
-            d.mdns_hostname || result.unicast_mdns?.hostname || d.mdns_hostname;
-          const recoveredName =
-            result.unicast_mdns?.friendly_name ||
-            (resolvedMdnsHost ? resolvedMdnsHost.replace(/\.local$/i, "") : null) ||
-            result.dhcp?.hostname ||
-            result.gateway_ptr;
-          const isFallbackLabel =
-            !d.custom_name &&
-            (d.display_name === d.ip ||
-              d.display_name.includes(`(${d.ip})`) ||
-              d.display_name.startsWith("Private / Randomized"));
-
-          return {
-            ...d,
-            vendor: d.vendor || result.mac_lookup?.company || d.vendor,
-            hostname: resolvedHostname,
-            mdns_hostname: resolvedMdnsHost,
-            display_name:
-              isFallbackLabel && recoveredName ? recoveredName : d.display_name,
-            os_hint: result.os_hint || d.os_hint,
-            latency_ms: result.ping_rtt_ms ?? d.latency_ms,
-            ttl: result.ping_ttl ?? d.ttl,
-            netbios: result.netbios ?? d.netbios,
-            dhcp: result.dhcp ?? d.dhcp,
-            unicast_mdns: result.unicast_mdns ?? d.unicast_mdns,
-            open_ports: mergedPorts,
-            findings:
-              result.findings.length > 0 || !result.cancelled
-                ? result.findings
-                : d.findings,
-          };
-        })
+        prev.map((d) =>
+          d.id === device.id ? mergeInvestigationIntoDevice(d, result) : d
+        )
       );
     } catch (err) {
       setInvestigationError({

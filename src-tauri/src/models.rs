@@ -319,6 +319,8 @@ pub struct DeepInvestigationProgress {
     pub ports_scanned: u32,
     pub total_ports: u32,
     pub open_ports_found: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial: Option<Box<DeepInvestigationResult>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

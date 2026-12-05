@@ -295,6 +295,7 @@ export interface DeepInvestigationProgress {
   ports_scanned: number;
   total_ports: number;
   open_ports_found: number;
+  partial?: DeepInvestigationResult | null;
 }
 
 export interface SnmpInfo {
