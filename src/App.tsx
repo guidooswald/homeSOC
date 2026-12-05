@@ -310,6 +310,15 @@ export function App() {
       return true;
     }
   });
+  const [trafficHeight, setTrafficHeight] = useState<number>(() => {
+    try {
+      const raw = Number(localStorage.getItem("homesoc.ui.trafficHeight"));
+      return Number.isFinite(raw) && raw >= 72 && raw <= 480 ? raw : 112;
+    } catch {
+      return 112;
+    }
+  });
+  const [draggingTrafficSplit, setDraggingTrafficSplit] = useState(false);
   const [trafficWindow, setTrafficWindow] = useState<TrafficWindow>(() => {
     try {
       const raw = Number(localStorage.getItem("homesoc.ui.trafficWindow"));
@@ -355,6 +364,48 @@ export function App() {
       // Ignore storage errors
     }
   }, [trafficOpen]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("homesoc.ui.trafficHeight", String(Math.round(trafficHeight)));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [trafficHeight]);
+
+  const handleTrafficSplitterPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startY = e.clientY;
+      const startHeight = trafficHeight;
+      setDraggingTrafficSplit(true);
+      const prevCursor = document.body.style.cursor;
+      const prevSelect = document.body.style.userSelect;
+      document.body.style.cursor = "row-resize";
+      document.body.style.userSelect = "none";
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const delta = startY - moveEvent.clientY;
+        const maxH = Math.max(160, Math.floor(window.innerHeight * 0.6));
+        const clamped = Math.min(maxH, Math.max(72, startHeight + delta));
+        setTrafficHeight(Math.round(clamped));
+      };
+
+      const onUp = () => {
+        setDraggingTrafficSplit(false);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevSelect;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [trafficHeight]
+  );
 
   useEffect(() => {
     try {
@@ -1141,18 +1192,6 @@ export function App() {
         onCancelScan={handleCancelScan}
       />
 
-      <TrafficChart
-        snapshot={trafficSnapshot}
-        error={trafficError}
-        windowSecs={trafficWindow}
-        onWindowChange={setTrafficWindow}
-        scopeAll={trafficScopeAll}
-        onToggleScope={() => setTrafficScopeAll((prev) => !prev)}
-        selectedIfaceName={selectedIfaceName}
-        open={trafficOpen}
-        onToggleOpen={() => setTrafficOpen((prev) => !prev)}
-      />
-
       {activeView === "processes" ? (
         <ProcessTrafficView
           mainRef={muxRef}
@@ -1239,6 +1278,30 @@ export function App() {
           />
         </main>
       )}
+
+      {trafficOpen && (
+        <div
+          className={`traffic-splitter ${draggingTrafficSplit ? "dragging" : ""}`}
+          role="separator"
+          aria-orientation="horizontal"
+          title="Drag to resize LIVE_TRAFFIC height (double-click to reset)"
+          onPointerDown={handleTrafficSplitterPointerDown}
+          onDoubleClick={() => setTrafficHeight(112)}
+        />
+      )}
+
+      <TrafficChart
+        snapshot={trafficSnapshot}
+        error={trafficError}
+        windowSecs={trafficWindow}
+        onWindowChange={setTrafficWindow}
+        scopeAll={trafficScopeAll}
+        onToggleScope={() => setTrafficScopeAll((prev) => !prev)}
+        selectedIfaceName={selectedIfaceName}
+        open={trafficOpen}
+        onToggleOpen={() => setTrafficOpen((prev) => !prev)}
+        height={trafficHeight}
+      />
 
       <footer className="tui-status-bar">
         <div className="tui-status-left">

@@ -1194,10 +1194,38 @@ body,
   white-space: normal;
 }
 
-/* Live Network Traffic Strip */
+/* Live Network Traffic Strip (Bottom-Docked, Height-Resizable) */
+.traffic-splitter {
+  position: relative;
+  height: 5px;
+  flex-shrink: 0;
+  background: var(--bg-panel);
+  cursor: row-resize;
+  user-select: none;
+  touch-action: none;
+}
+
+.traffic-splitter::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 1px;
+  background: var(--border-strong);
+  transition: background-color 0.1s, height 0.1s, top 0.1s;
+}
+
+.traffic-splitter:hover::before,
+.traffic-splitter.dragging::before {
+  top: 1px;
+  height: 3px;
+  background: var(--accent);
+}
+
 .traffic-pane {
   background: var(--bg-panel);
-  border-bottom: 1px solid var(--border-strong);
+  border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -1286,7 +1314,7 @@ body,
 
 .traffic-chart-wrap {
   position: relative;
-  height: 112px;
+  min-height: 72px;
   background: var(--bg-root);
   padding: 4px 10px 4px;
 }

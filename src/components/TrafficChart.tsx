@@ -13,6 +13,7 @@ interface TrafficChartProps {
   selectedIfaceName: string | null;
   open: boolean;
   onToggleOpen: () => void;
+  height: number;
 }
 
 const WINDOW_OPTIONS: { secs: TrafficWindow; label: string }[] = [
@@ -75,6 +76,7 @@ export function TrafficChart({
   selectedIfaceName,
   open,
   onToggleOpen,
+  height,
 }: TrafficChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -86,15 +88,16 @@ export function TrafficChart({
   const totRx = snapshot?.total_rx_bytes ?? 0;
   const totTx = snapshot?.total_tx_bytes ?? 0;
 
-  // SVG logical coordinate box
+  // SVG logical coordinate box scales with container height so axis text stays crisp
   const vbW = 1000;
-  const vbH = 98;
+  const vbH = Math.max(64, Math.round(height - 8));
   const padL = 68;
   const padR = 10;
   const padT = 8;
   const padB = 18;
   const plotW = vbW - padL - padR;
   const plotH = vbH - padT - padB;
+  const gridFracs = height >= 180 ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.5, 1];
 
   const chart = useMemo(() => {
     let rawMax = 4096;
@@ -246,7 +249,7 @@ export function TrafficChart({
       </div>
 
       {open && (
-        <div className="traffic-chart-wrap">
+        <div className="traffic-chart-wrap" style={{ height: `${height}px` }}>
           <svg
             className="traffic-svg"
             viewBox={`0 0 ${vbW} ${vbH}`}
@@ -255,7 +258,7 @@ export function TrafficChart({
             onMouseLeave={() => setHoverIdx(null)}
           >
             {/* Horizontal grid lines & Y-axis labels */}
-            {[0, 0.5, 1].map((frac) => {
+            {gridFracs.map((frac) => {
               const y = padT + plotH * (1 - frac);
               const val = Math.round(chart.maxY * frac);
               return (
