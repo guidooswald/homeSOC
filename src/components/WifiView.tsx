@@ -728,55 +728,67 @@ function WifiBandSpectrumChart({
           )}
         </svg>
 
-        {activeNet && (
-          <div className="wifi-chart-hud">
-            <span
-              className="wifi-hud-dot"
-              style={{ backgroundColor: colorForBssid(activeNet.bssid) }}
-            />
-            <span className="mono-strong">{activeNet.ssid}</span>
-            <span className="muted">({activeNet.bssid})</span>
-            <span>
-              CH {activeNet.channel} · {activeNet.channel_width_mhz} MHz
-            </span>
-            <span className="amber">
-              {activeNet.rssi_dbm} dBm ({activeNet.signal_pct}%)
-            </span>
-            <span>{activeNet.security}</span>
-            {activeNet.overlapping_bssids.length > 0 && (
-              <span className="wifi-hud-ov">
-                ⚠ {activeNet.overlap_severity.toUpperCase()} ({activeNet.overlapping_bssids.length})
+        <div className="wifi-chart-hud">
+          {activeNet ? (
+            <>
+              <span
+                className="wifi-hud-dot"
+                style={{ backgroundColor: colorForBssid(activeNet.bssid) }}
+              />
+              <span className="mono-strong wifi-hud-truncate">{activeNet.ssid}</span>
+              <span className="muted wifi-hud-truncate">({activeNet.bssid})</span>
+              <span>
+                CH {activeNet.channel} · {activeNet.channel_width_mhz} MHz
               </span>
-            )}
-          </div>
-        )}
+              <span className="amber">
+                {activeNet.rssi_dbm} dBm ({activeNet.signal_pct}%)
+              </span>
+              <span>{activeNet.security}</span>
+              {activeNet.overlapping_bssids.length > 0 && (
+                <span className="wifi-hud-ov">
+                  ⚠ {activeNet.overlap_severity.toUpperCase()} ({activeNet.overlapping_bssids.length})
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="muted wifi-hud-truncate">
+              Hover or click a channel curve to inspect AP details
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Recommendation + Channel Quality Heatmap Strip */}
-      {recommendation && (
-        <div className="wifi-rec-strip">
-          <div className="wifi-rec-summary">
-            <TuiTooltip {...FIELD_EXPLANATIONS.wifiChannelRec}>
-              <span
-                className={`wifi-rec-badge ${
-                  recommendation.should_switch
-                    ? "wifi-rec-switch"
-                    : "wifi-rec-ok"
-                }`}
-              >
-                {recommendation.should_switch
-                  ? `REC: SWITCH CH ${recommendation.current_channel ?? "?"} → CH ${recommendation.recommended_channel}`
-                  : recommendation.network_count === 0
-                    ? `CLEAR: CH ${recommendation.recommended_channel}`
-                    : `BEST: CH ${recommendation.recommended_channel} (${recommendation.recommended_score}/100)`}
+      {recommendation && (() => {
+        const summaryText = hoverChannel
+          ? `CH ${hoverChannel.channel} (${hoverChannel.freq_mhz} MHz) · ${hoverChannel.score}/100 · ${hoverChannel.co_channel_count} co, ${hoverChannel.adjacent_count} adj${
+              hoverChannel.strongest_interference_dbm !== null
+                ? ` · max ${hoverChannel.strongest_interference_dbm} dBm`
+                : ""
+            }${hoverChannel.is_dfs ? " · DFS" : ""}`
+          : recommendation.reason;
+        return (
+          <div className="wifi-rec-strip">
+            <div className="wifi-rec-summary">
+              <TuiTooltip {...FIELD_EXPLANATIONS.wifiChannelRec}>
+                <span
+                  className={`wifi-rec-badge ${
+                    recommendation.should_switch
+                      ? "wifi-rec-switch"
+                      : "wifi-rec-ok"
+                  }`}
+                >
+                  {recommendation.should_switch
+                    ? `REC: SWITCH CH ${recommendation.current_channel ?? "?"} → CH ${recommendation.recommended_channel}`
+                    : recommendation.network_count === 0
+                      ? `CLEAR: CH ${recommendation.recommended_channel}`
+                      : `BEST: CH ${recommendation.recommended_channel} (${recommendation.recommended_score}/100)`}
+                </span>
+              </TuiTooltip>
+              <span className="wifi-rec-reason" title={summaryText}>
+                {summaryText}
               </span>
-            </TuiTooltip>
-            <span className="wifi-rec-reason">
-              {hoverChannel
-                ? `CH ${hoverChannel.channel} (${hoverChannel.freq_mhz} MHz) · Score ${hoverChannel.score}/100 · ${hoverChannel.co_channel_count} co-ch, ${hoverChannel.adjacent_count} adj${hoverChannel.strongest_interference_dbm !== null ? ` · strongest neighbor ${hoverChannel.strongest_interference_dbm} dBm` : ""}${hoverChannel.is_dfs ? " · DFS radar band" : ""}`
-                : recommendation.reason}
-            </span>
-          </div>
+            </div>
 
           {recommendation.channel_scores.length > 0 && (
             <div className="wifi-ch-bars" role="list" aria-label={`${band} channel scores`}>
@@ -811,10 +823,11 @@ function WifiBandSpectrumChart({
                   </div>
                 );
               })}
-            </div>
-          )}
-        </div>
-      )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }
