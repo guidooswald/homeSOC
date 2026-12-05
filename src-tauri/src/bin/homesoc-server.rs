@@ -18,9 +18,11 @@ use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
 use homesoc_lib::models::{
-    DeviceMetaUpdate, ImportInventoryResult, InventoryInfo, NetworkInterface, ScanProgress,
-    ScanRequest, ScanResult, StoredDeviceRecord, TrafficSnapshot,
+    DeviceMetaUpdate, ImportInventoryResult, InventoryInfo, NetworkInterface,
+    ProcessTrafficSnapshot, ScanProgress, ScanRequest, ScanResult, StoredDeviceRecord,
+    TrafficSnapshot,
 };
+use homesoc_lib::process_traffic::{start_process_traffic_monitor, ProcessTrafficMonitor};
 use homesoc_lib::scanner;
 use homesoc_lib::store::InventoryStore;
 use homesoc_lib::traffic::{start_background_sampler, TrafficMonitor};
@@ -31,6 +33,7 @@ struct WebState {
     data_dir: PathBuf,
     progress_tx: broadcast::Sender<ScanProgress>,
     traffic: Arc<TrafficMonitor>,
+    process_traffic: Arc<ProcessTrafficMonitor>,
 }
 
 struct ApiError {
@@ -219,6 +222,19 @@ async fn get_traffic_handler(
     )
 }
 
+#[derive(Deserialize)]
+struct ProcessTrafficQuery {
+    window: Option<u64>,
+}
+
+async fn get_process_traffic_handler(
+    State(state): State<Arc<WebState>>,
+    Query(query): Query<ProcessTrafficQuery>,
+) -> Json<ProcessTrafficSnapshot> {
+    let window_secs = query.window.unwrap_or(300);
+    Json(state.process_traffic.snapshot(window_secs))
+}
+
 #[allow(deprecated)]
 #[tokio::main]
 async fn main() {
@@ -233,6 +249,8 @@ async fn main() {
     let (progress_tx, _) = broadcast::channel::<ScanProgress>(128);
     let traffic = Arc::new(TrafficMonitor::new());
     start_background_sampler(traffic.clone());
+    let process_traffic = Arc::new(ProcessTrafficMonitor::new());
+    let _etw_guard = start_process_traffic_monitor(process_traffic.clone());
 
     let state = Arc::new(WebState {
         active_cancel: Mutex::new(None),
@@ -240,6 +258,7 @@ async fn main() {
         data_dir: data_dir.clone(),
         progress_tx,
         traffic,
+        process_traffic: process_traffic.clone(),
     });
 
     let app = Router::new()
@@ -254,6 +273,7 @@ async fn main() {
         .route("/api/inventory/info", get(get_inventory_info_handler))
         .route("/api/inventory/import", post(import_inventory_handler))
         .route("/api/traffic", get(get_traffic_handler))
+        .route("/api/processes/traffic", get(get_process_traffic_handler))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(addr)
@@ -272,4 +292,6 @@ async fn main() {
         })
         .await
         .expect("HomeSOC web server exited unexpectedly");
+
+    process_traffic.stop_etw();
 }

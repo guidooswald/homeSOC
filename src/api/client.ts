@@ -5,6 +5,7 @@ import {
   ImportInventoryResult,
   InventoryInfo,
   NetworkInterface,
+  ProcessTrafficSnapshot,
   ScanProgress,
   ScanRequest,
   ScanResult,
@@ -141,6 +142,19 @@ export async function getTrafficHistory(
   if (interfaceName) params.set("interface", interfaceName);
   params.set("window", String(windowSecs));
   return apiRequest<TrafficSnapshot>(`/api/traffic?${params.toString()}`);
+}
+
+export async function getProcessTraffic(
+  windowSecs: number
+): Promise<ProcessTrafficSnapshot> {
+  if (isTauri()) {
+    return invoke<ProcessTrafficSnapshot>("get_process_traffic", {
+      windowSecs,
+    });
+  }
+  return apiRequest<ProcessTrafficSnapshot>(
+    `/api/processes/traffic?window=${encodeURIComponent(String(windowSecs))}`
+  );
 }
 
 export async function subscribeScanProgress(

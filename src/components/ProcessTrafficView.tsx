@@ -1,0 +1,890 @@
+import {
+  type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  DeviceInfo,
+  ProcessTrafficInfo,
+  ProcessTrafficSample,
+  ProcessTrafficSnapshot,
+  TrafficWindow,
+} from "../types/network";
+import { FIELD_EXPLANATIONS } from "../utils/explanations";
+import { formatBytes, formatRate } from "./TrafficChart";
+import { TuiTooltip } from "./TuiTooltip";
+
+type ProcFilterKey = "all" | "active" | "established" | "listening";
+type ProcSortKey = "traffic5m" | "live" | "name" | "sockets";
+type SortDir = "asc" | "desc";
+
+const WINDOW_OPTIONS: { secs: TrafficWindow; label: string }[] = [
+  { secs: 60, label: "1m" },
+  { secs: 300, label: "5m" },
+  { secs: 900, label: "15m" },
+  { secs: 1800, label: "30m" },
+  { secs: 3600, label: "1h" },
+];
+
+function windowLabel(secs: TrafficWindow): string {
+  return WINDOW_OPTIONS.find((w) => w.secs === secs)?.label ?? `${secs}s`;
+}
+
+function halfWindowLabel(secs: TrafficWindow): string {
+  if (secs === 60) return "-30s";
+  if (secs === 300) return "-2.5m";
+  if (secs === 900) return "-7.5m";
+  if (secs === 1800) return "-15m";
+  return "-30m";
+}
+
+function formatClock(tsMs: number): string {
+  const d = new Date(tsMs);
+  return d.toLocaleTimeString([], {
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+function formatEndpoint(addr: string | null, port: number | null): string {
+  if (!addr && port === null) return "—";
+  const a = addr ?? "*";
+  const p = port ?? "*";
+  return a.includes(":") ? `[${a}]:${p}` : `${a}:${p}`;
+}
+
+interface ChartPoint {
+  x: number;
+  yRx: number;
+  yTx: number;
+  sample: ProcessTrafficSample;
+}
+
+function buildChartGeometry(
+  samples: ProcessTrafficSample[],
+  windowSecs: TrafficWindow,
+  vbW: number,
+  vbH: number,
+  padL: number,
+  padR: number,
+  padT: number,
+  padB: number,
+  minScale: number
+) {
+  const plotW = vbW - padL - padR;
+  const plotH = vbH - padT - padB;
+  let rawMax = minScale;
+  for (const s of samples) {
+    if (s.rx_bps > rawMax) rawMax = s.rx_bps;
+    if (s.tx_bps > rawMax) rawMax = s.tx_bps;
+  }
+  const maxY = Math.ceil(rawMax * 1.15);
+  const nowMs =
+    samples.length > 0 ? samples[samples.length - 1].ts_ms : Date.now();
+  const minMs = nowMs - windowSecs * 1000;
+  const spanMs = Math.max(1000, nowMs - minMs);
+
+  const pts: ChartPoint[] = samples.map((s) => {
+    const ratioX = Math.max(0, Math.min(1, (s.ts_ms - minMs) / spanMs));
+    const x = padL + ratioX * plotW;
+    const yRx = padT + plotH - (s.rx_bps / maxY) * plotH;
+    const yTx = padT + plotH - (s.tx_bps / maxY) * plotH;
+    return { x, yRx, yTx, sample: s };
+  });
+
+  const rxLine = pts
+    .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.yRx.toFixed(1)}`)
+    .join(" ");
+  const txLine = pts
+    .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.yTx.toFixed(1)}`)
+    .join(" ");
+
+  const baseY = (padT + plotH).toFixed(1);
+  const rxArea =
+    pts.length >= 2
+      ? `${rxLine} L${pts[pts.length - 1].x.toFixed(1)},${baseY} L${pts[0].x.toFixed(1)},${baseY} Z`
+      : "";
+  const txArea =
+    pts.length >= 2
+      ? `${txLine} L${pts[pts.length - 1].x.toFixed(1)},${baseY} L${pts[0].x.toFixed(1)},${baseY} Z`
+      : "";
+
+  return { maxY, plotW, plotH, pts, rxLine, txLine, rxArea, txArea };
+}
+
+function ProcessSparkline({
+  proc,
+  windowSecs,
+}: {
+  proc: ProcessTrafficInfo;
+  windowSecs: TrafficWindow;
+}) {
+  const vbW = 156;
+  const vbH = 28;
+  const geom = useMemo(
+    () => buildChartGeometry(proc.samples, windowSecs, vbW, vbH, 2, 2, 3, 3, 1024),
+    [proc.samples, windowSecs]
+  );
+
+  const winLabel = windowLabel(windowSecs);
+
+  return (
+    <TuiTooltip
+      title={`${proc.name} (${winLabel} HISTORY)`}
+      body={`Window IN: ${formatBytes(proc.window_rx_bytes)} (peak ${formatRate(proc.peak_rx_bps)}) · OUT: ${formatBytes(proc.window_tx_bytes)} (peak ${formatRate(proc.peak_tx_bps)})`}
+      note={`5m total: ${formatBytes(proc.total_5m_bytes)} · Chart max: ${formatRate(geom.maxY)}`}
+    >
+      <div className="proc-sparkline-box">
+        <svg
+          className="proc-sparkline-svg"
+          viewBox={`0 0 ${vbW} ${vbH}`}
+          preserveAspectRatio="none"
+        >
+          <line
+            x1="2"
+            y1={vbH - 3}
+            x2={vbW - 2}
+            y2={vbH - 3}
+            stroke="#2e2922"
+            strokeWidth="1"
+          />
+          <line
+            x1="2"
+            y1={vbH / 2}
+            x2={vbW - 2}
+            y2={vbH / 2}
+            stroke="#24201b"
+            strokeWidth="1"
+            strokeDasharray="2 2"
+          />
+          {geom.rxArea && (
+            <path d={geom.rxArea} fill="rgba(124, 179, 105, 0.16)" />
+          )}
+          {geom.txArea && (
+            <path d={geom.txArea} fill="rgba(229, 159, 60, 0.14)" />
+          )}
+          {geom.rxLine && (
+            <path
+              d={geom.rxLine}
+              fill="none"
+              stroke="#7cb369"
+              strokeWidth="1.4"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {geom.txLine && (
+            <path
+              d={geom.txLine}
+              fill="none"
+              stroke="#e59f3c"
+              strokeWidth="1.4"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {geom.pts.length === 1 && (
+            <g>
+              <circle cx={geom.pts[0].x} cy={geom.pts[0].yRx} r="2" fill="#7cb369" />
+              <circle cx={geom.pts[0].x} cy={geom.pts[0].yTx} r="2" fill="#e59f3c" />
+            </g>
+          )}
+        </svg>
+      </div>
+    </TuiTooltip>
+  );
+}
+
+function ProcessDetailChart({
+  proc,
+  windowSecs,
+}: {
+  proc: ProcessTrafficInfo;
+  windowSecs: TrafficWindow;
+}) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const vbW = 540;
+  const vbH = 118;
+  const padL = 62;
+  const padR = 10;
+  const padT = 8;
+  const padB = 18;
+
+  const geom = useMemo(
+    () =>
+      buildChartGeometry(
+        proc.samples,
+        windowSecs,
+        vbW,
+        vbH,
+        padL,
+        padR,
+        padT,
+        padB,
+        1024
+      ),
+    [proc.samples, windowSecs]
+  );
+
+  const handleMouseMove = (e: MouseEvent<SVGSVGElement>) => {
+    if (geom.pts.length === 0) {
+      setHoverIdx(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = ((e.clientX - rect.left) / rect.width) * vbW;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < geom.pts.length; i++) {
+      const d = Math.abs(geom.pts[i].x - relX);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    setHoverIdx(bestIdx);
+  };
+
+  const hovered = hoverIdx !== null ? geom.pts[hoverIdx] ?? null : null;
+
+  return (
+    <div className="proc-detail-chart-wrap">
+      <svg
+        className="traffic-svg"
+        viewBox={`0 0 ${vbW} ${vbH}`}
+        preserveAspectRatio="none"
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        {[0, 0.5, 1].map((frac) => {
+          const y = padT + geom.plotH * (1 - frac);
+          const val = Math.round(geom.maxY * frac);
+          return (
+            <g key={frac}>
+              <line
+                x1={padL}
+                y1={y}
+                x2={vbW - padR}
+                y2={y}
+                stroke="#2e2922"
+                strokeWidth="1"
+                strokeDasharray={frac === 0 ? undefined : "3 3"}
+              />
+              <text
+                x={padL - 5}
+                y={y + 3}
+                textAnchor="end"
+                fill="#6f6556"
+                fontSize="9"
+                fontFamily="Cascadia Mono, Consolas, monospace"
+              >
+                {formatRate(val)}
+              </text>
+            </g>
+          );
+        })}
+
+        {geom.rxArea && (
+          <path d={geom.rxArea} fill="rgba(124, 179, 105, 0.16)" />
+        )}
+        {geom.txArea && (
+          <path d={geom.txArea} fill="rgba(229, 159, 60, 0.14)" />
+        )}
+        {geom.rxLine && (
+          <path
+            d={geom.rxLine}
+            fill="none"
+            stroke="#7cb369"
+            strokeWidth="1.6"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+        {geom.txLine && (
+          <path
+            d={geom.txLine}
+            fill="none"
+            stroke="#e59f3c"
+            strokeWidth="1.6"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+        {geom.pts.length === 1 && (
+          <g>
+            <circle cx={geom.pts[0].x} cy={geom.pts[0].yRx} r="2.8" fill="#7cb369" />
+            <circle cx={geom.pts[0].x} cy={geom.pts[0].yTx} r="2.8" fill="#e59f3c" />
+          </g>
+        )}
+        {hovered && (
+          <g>
+            <line
+              x1={hovered.x}
+              y1={padT}
+              x2={hovered.x}
+              y2={padT + geom.plotH}
+              stroke="#a89d8a"
+              strokeWidth="1"
+              strokeDasharray="2 2"
+            />
+            <circle cx={hovered.x} cy={hovered.yRx} r="3" fill="#7cb369" />
+            <circle cx={hovered.x} cy={hovered.yTx} r="3" fill="#e59f3c" />
+          </g>
+        )}
+
+        <text
+          x={padL}
+          y={vbH - 4}
+          textAnchor="start"
+          fill="#6f6556"
+          fontSize="9"
+          fontFamily="Cascadia Mono, Consolas, monospace"
+        >
+          -{windowLabel(windowSecs)}
+        </text>
+        <text
+          x={padL + geom.plotW / 2}
+          y={vbH - 4}
+          textAnchor="middle"
+          fill="#6f6556"
+          fontSize="9"
+          fontFamily="Cascadia Mono, Consolas, monospace"
+        >
+          {halfWindowLabel(windowSecs)}
+        </text>
+        <text
+          x={vbW - padR}
+          y={vbH - 4}
+          textAnchor="end"
+          fill="#e59f3c"
+          fontSize="9"
+          fontFamily="Cascadia Mono, Consolas, monospace"
+        >
+          NOW ({proc.samples.length} pts)
+        </text>
+      </svg>
+
+      {hovered && (
+        <div className="traffic-hover-readout">
+          <span className="muted">{formatClock(hovered.sample.ts_ms)}</span>
+          <span className="traffic-in">IN {formatRate(hovered.sample.rx_bps)}</span>
+          <span className="traffic-out">OUT {formatRate(hovered.sample.tx_bps)}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface ProcessTrafficViewProps {
+  mainRef: RefObject<HTMLElement | null>;
+  snapshot: ProcessTrafficSnapshot | null;
+  error: string | null;
+  windowSecs: TrafficWindow;
+  onWindowChange: (win: TrafficWindow) => void;
+  devices: DeviceInfo[];
+  inspectorWidth: number;
+  draggingSplit: boolean;
+  onSplitterPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void;
+  onResetSplitter: () => void;
+}
+
+export function ProcessTrafficView({
+  mainRef,
+  snapshot,
+  error,
+  windowSecs,
+  onWindowChange,
+  devices,
+  inspectorWidth,
+  draggingSplit,
+  onSplitterPointerDown,
+  onResetSplitter,
+}: ProcessTrafficViewProps) {
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<ProcFilterKey>("all");
+  const [sortBy, setSortBy] = useState<ProcSortKey>("traffic5m");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [selectedPid, setSelectedPid] = useState<number | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const lanByIp = useMemo(() => {
+    const map = new Map<string, DeviceInfo>();
+    for (const d of devices) {
+      map.set(d.ip, d);
+    }
+    return map;
+  }, [devices]);
+
+  const handleSortClick = (key: ProcSortKey) => {
+    if (key === sortBy) {
+      setSortDir((prev) => (prev === "desc" ? "asc" : "desc"));
+    } else {
+      setSortBy(key);
+      setSortDir(key === "name" ? "asc" : "desc");
+    }
+  };
+
+  const sortArrow = (key: ProcSortKey) =>
+    sortBy === key ? (sortDir === "desc" ? " ▼" : " ▲") : "";
+
+  const allProcs = snapshot?.processes ?? [];
+
+  const filteredProcs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = allProcs.filter((p) => {
+      if (
+        filter === "active" &&
+        p.total_5m_bytes === 0 &&
+        p.current_rx_bps === 0 &&
+        p.current_tx_bps === 0
+      ) {
+        return false;
+      }
+      if (filter === "established" && p.established_count === 0) return false;
+      if (filter === "listening" && p.listen_count === 0) return false;
+
+      if (!q) return true;
+      const hay = [
+        String(p.pid),
+        p.name,
+        p.exe_path ?? "",
+        ...p.connections.map(
+          (c) => `${c.protocol} ${c.local_addr}:${c.local_port} ${c.remote_addr ?? ""}:${c.remote_port ?? ""} ${c.state}`
+        ),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    list.sort((a, b) => {
+      if (sortBy === "live") {
+        const la = a.current_rx_bps + a.current_tx_bps;
+        const lb = b.current_rx_bps + b.current_tx_bps;
+        return (la - lb) * dir || b.total_5m_bytes - a.total_5m_bytes || a.pid - b.pid;
+      }
+      if (sortBy === "name") {
+        return (
+          a.name.toLowerCase().localeCompare(b.name.toLowerCase()) * dir ||
+          a.pid - b.pid
+        );
+      }
+      if (sortBy === "sockets") {
+        const sa = a.tcp_count + a.udp_count;
+        const sb = b.tcp_count + b.udp_count;
+        return (sa - sb) * dir || b.total_5m_bytes - a.total_5m_bytes || a.pid - b.pid;
+      }
+      // Default: "traffic5m" (5-minute total network traffic descending -> top consumers on top)
+      return (
+        (a.total_5m_bytes - b.total_5m_bytes) * dir ||
+        (a.current_rx_bps + a.current_tx_bps - (b.current_rx_bps + b.current_tx_bps)) * dir ||
+        (a.established_count - b.established_count) * dir ||
+        a.name.toLowerCase().localeCompare(b.name.toLowerCase()) ||
+        a.pid - b.pid
+      );
+    });
+    return list;
+  }, [allProcs, filter, search, sortBy, sortDir]);
+
+  const selectedProc = useMemo(() => {
+    if (selectedPid !== null) {
+      const exact =
+        filteredProcs.find((p) => p.pid === selectedPid) ??
+        allProcs.find((p) => p.pid === selectedPid);
+      if (exact) return exact;
+    }
+    return filteredProcs[0] ?? null;
+  }, [filteredProcs, allProcs, selectedPid]);
+
+  useEffect(() => {
+    if (selectedPid === null && filteredProcs.length > 0) {
+      setSelectedPid(filteredProcs[0].pid);
+    }
+  }, [filteredProcs, selectedPid]);
+
+  const is404 = Boolean(error && /404/.test(error));
+
+  return (
+    <main
+      ref={mainRef}
+      className="mux-grid proc-mux-grid"
+      style={{ "--inspector-width": `${inspectorWidth}px` } as React.CSSProperties}
+    >
+      <section className="pane matrix-pane">
+        <div className="pane-header proc-pane-header">
+          <div className="pane-header-left">
+            <span>┌─[04: LOCAL_PROCESS_MATRIX]</span>
+            <span className="pane-header-meta">
+              [{filteredProcs.length}/{allProcs.length} PROCS]
+            </span>
+            {snapshot && (
+              <span className="proc-totals-inline">
+                <span className="traffic-in">IN {formatRate(snapshot.total_rx_bps)}</span>
+                <span className="traffic-out">OUT {formatRate(snapshot.total_tx_bps)}</span>
+                <span className="muted">
+                  (5m Σ {formatBytes(snapshot.total_5m_rx_bytes + snapshot.total_5m_tx_bytes)})
+                </span>
+              </span>
+            )}
+          </div>
+
+          <div className="traffic-controls">
+            <TuiTooltip {...FIELD_EXPLANATIONS.procEtwStatus}>
+              <span
+                className={
+                  snapshot?.etw_active ? "proc-etw-badge proc-etw-live" : "proc-etw-badge proc-etw-warn"
+                }
+              >
+                {snapshot?.etw_active ? "[ETW:LIVE]" : "[ETW:SOCKETS_ONLY]"}
+              </span>
+            </TuiTooltip>
+
+            <div className="traffic-win-group">
+              {(["all", "active", "established", "listening"] as ProcFilterKey[]).map(
+                (f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    className={`traffic-win-btn ${filter === f ? "active" : ""}`}
+                    onClick={() => setFilter(f)}
+                  >
+                    {f === "all"
+                      ? "ALL"
+                      : f === "active"
+                        ? "IO>0"
+                        : f === "established"
+                          ? "ESTAB"
+                          : "LISTEN"}
+                  </button>
+                )
+              )}
+            </div>
+
+            <div className="traffic-win-group">
+              {WINDOW_OPTIONS.map((opt) => (
+                <button
+                  key={opt.secs}
+                  type="button"
+                  className={`traffic-win-btn ${windowSecs === opt.secs ? "active" : ""}`}
+                  onClick={() => onWindowChange(opt.secs)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="matrix-grep-bar">
+          <span className="grep-prefix">&gt;</span>
+          <input
+            ref={searchInputRef}
+            className="grep-input"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="grep pid, process.exe, path, remote ip, :port..."
+          />
+          {search && (
+            <button
+              className="btn btn-sm"
+              type="button"
+              onClick={() => setSearch("")}
+            >
+              [CLR]
+            </button>
+          )}
+        </div>
+
+        {error && (
+          <div className="proc-status-banner proc-status-warn">
+            {is404
+              ? '[!] BACKEND OUTDATED (/api/processes/traffic 404) — stop (Ctrl+C) and restart "npm run web" to load the process traffic collector.'
+              : `[!] PROCESS POLL ERROR — ${error}`}
+          </div>
+        )}
+
+        {!error && snapshot && !snapshot.etw_active && snapshot.etw_status && (
+          <div className="proc-status-banner proc-status-warn">
+            [!] {snapshot.etw_status}
+          </div>
+        )}
+
+        {filteredProcs.length === 0 ? (
+          <div className="empty-state">
+            <div className="mono-strong amber">NO MATCHING NETWORK PROCESSES</div>
+            <p>
+              {allProcs.length === 0
+                ? "Collecting 1-second Win32 ETW & socket samples..."
+                : "Adjust your grep filter or socket state filter above."}
+            </p>
+          </div>
+        ) : (
+          <div className="table-scroll">
+            <table className="device-table proc-table">
+              <thead>
+                <tr>
+                  <th className="cursor-cell" aria-label="Cursor" />
+                  <th>
+                    <TuiTooltip {...FIELD_EXPLANATIONS.procColProcess}>
+                      <button
+                        type="button"
+                        className={`th-sort-btn ${sortBy === "name" ? "active" : ""}`}
+                        onClick={() => handleSortClick("name")}
+                      >
+                        PROCESS / PID{sortArrow("name")}
+                      </button>
+                    </TuiTooltip>
+                  </th>
+                  <th className="text-right">
+                    <TuiTooltip {...FIELD_EXPLANATIONS.procCol5m}>
+                      <button
+                        type="button"
+                        className={`th-sort-btn ${sortBy === "traffic5m" ? "active" : ""}`}
+                        onClick={() => handleSortClick("traffic5m")}
+                      >
+                        5M TRAFFIC{sortArrow("traffic5m")}
+                      </button>
+                    </TuiTooltip>
+                  </th>
+                  <th className="text-right">
+                    <TuiTooltip {...FIELD_EXPLANATIONS.procColLive}>
+                      <button
+                        type="button"
+                        className={`th-sort-btn ${sortBy === "live" ? "active" : ""}`}
+                        onClick={() => handleSortClick("live")}
+                      >
+                        LIVE (IN / OUT){sortArrow("live")}
+                      </button>
+                    </TuiTooltip>
+                  </th>
+                  <th>
+                    <TuiTooltip {...FIELD_EXPLANATIONS.procColHistory}>
+                      <span>HISTORY ({windowLabel(windowSecs)})</span>
+                    </TuiTooltip>
+                  </th>
+                  <th>
+                    <TuiTooltip {...FIELD_EXPLANATIONS.procColSockets}>
+                      <button
+                        type="button"
+                        className={`th-sort-btn ${sortBy === "sockets" ? "active" : ""}`}
+                        onClick={() => handleSortClick("sockets")}
+                      >
+                        SOCKETS{sortArrow("sockets")}
+                      </button>
+                    </TuiTooltip>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredProcs.map((proc) => {
+                  const selected = selectedProc?.pid === proc.pid;
+                  return (
+                    <tr
+                      key={proc.pid}
+                      className={`device-row ${selected ? "selected" : ""}`}
+                      onClick={() => setSelectedPid(proc.pid)}
+                    >
+                      <td className="cursor-cell">{selected ? ">" : ""}</td>
+                      <td>
+                        <div className="device-name-cell">
+                          <span className="device-title">{proc.name}</span>
+                          <span className="tag">PID:{proc.pid}</span>
+                          {!proc.alive && <span className="tag tag-warn">EXITED</span>}
+                        </div>
+                        <div className="device-subline truncate">
+                          {proc.exe_path || "System / protected image"}
+                        </div>
+                      </td>
+                      <td className="text-right">
+                        <div className="mono-strong amber">
+                          {formatBytes(proc.total_5m_bytes)}
+                        </div>
+                        <div className="device-subline">
+                          <span className="traffic-in">▼{formatBytes(proc.total_5m_rx_bytes)}</span>{" "}
+                          <span className="traffic-out">▲{formatBytes(proc.total_5m_tx_bytes)}</span>
+                        </div>
+                      </td>
+                      <td className="text-right">
+                        <div className="traffic-in">{formatRate(proc.current_rx_bps)}</div>
+                        <div className="traffic-out">{formatRate(proc.current_tx_bps)}</div>
+                      </td>
+                      <td>
+                        <ProcessSparkline proc={proc} windowSecs={windowSecs} />
+                      </td>
+                      <td>
+                        <div className="port-chips">
+                          {proc.established_count > 0 && (
+                            <span className="port-chip proc-chip-est">
+                              EST:{proc.established_count}
+                            </span>
+                          )}
+                          {proc.listen_count > 0 && (
+                            <span className="port-chip proc-chip-listen">
+                              LSN:{proc.listen_count}
+                            </span>
+                          )}
+                          {proc.udp_count > 0 && (
+                            <span className="port-chip">UDP:{proc.udp_count}</span>
+                          )}
+                          {proc.tcp_count + proc.udp_count === 0 && (
+                            <span className="muted">0</span>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <div
+        className={`mux-splitter ${draggingSplit ? "dragging" : ""}`}
+        role="separator"
+        aria-orientation="vertical"
+        title="Drag to resize LOCAL_PROCESS_MATRIX / PROC_INSPECTOR (double-click to reset)"
+        onPointerDown={onSplitterPointerDown}
+        onDoubleClick={onResetSplitter}
+      />
+
+      <aside className="pane detail-pane">
+        <div className="pane-header">
+          <span>┌─[05: PROC_INSPECTOR]</span>
+          <span className="pane-header-meta">
+            {selectedProc ? `PID:${selectedProc.pid}` : "NONE"}
+          </span>
+        </div>
+
+        {!selectedProc ? (
+          <div className="empty-state">
+            <div className="mono-strong amber">NO PROCESS SELECTED</div>
+            <p>Click a local process row on the left to inspect its traffic history and sockets.</p>
+          </div>
+        ) : (
+          <div className="detail-scroll">
+            <div className="detail-header">
+              <div>
+                <div className="detail-title">{selectedProc.name}</div>
+                <div className="detail-subtitle">
+                  PID {selectedProc.pid} · {selectedProc.exe_path ?? "Protected / system process"}
+                </div>
+              </div>
+              <span
+                className={`trust-token ${
+                  selectedProc.alive ? "token-safe" : "token-suspicious"
+                }`}
+              >
+                {selectedProc.alive ? "[RUNNING]" : "[EXITED]"}
+              </span>
+            </div>
+
+            <div className="section-card">
+              <div className="section-title">
+                <span>TRAFFIC HISTORY ({windowLabel(windowSecs)})</span>
+                <span className="muted">
+                  PK ▼{formatRate(selectedProc.peak_rx_bps)} · ▲{formatRate(selectedProc.peak_tx_bps)}
+                </span>
+              </div>
+              <ProcessDetailChart proc={selectedProc} windowSecs={windowSecs} />
+              <div className="kv-grid" style={{ marginTop: 8 }}>
+                <span className="kv-key">LIVE IN / OUT</span>
+                <span className="kv-val">
+                  <span className="traffic-in">{formatRate(selectedProc.current_rx_bps)}</span>
+                  {" · "}
+                  <span className="traffic-out">{formatRate(selectedProc.current_tx_bps)}</span>
+                </span>
+                <span className="kv-key">LAST 5M TOTAL</span>
+                <span className="kv-val">
+                  <span className="mono-strong amber">
+                    {formatBytes(selectedProc.total_5m_bytes)}
+                  </span>{" "}
+                  <span className="muted">
+                    (IN {formatBytes(selectedProc.total_5m_rx_bytes)} / OUT{" "}
+                    {formatBytes(selectedProc.total_5m_tx_bytes)})
+                  </span>
+                </span>
+                <span className="kv-key">WINDOW ({windowLabel(windowSecs)})</span>
+                <span className="kv-val">
+                  {formatBytes(selectedProc.window_total_bytes)}{" "}
+                  <span className="muted">
+                    (IN {formatBytes(selectedProc.window_rx_bytes)} / OUT{" "}
+                    {formatBytes(selectedProc.window_tx_bytes)})
+                  </span>
+                </span>
+              </div>
+            </div>
+
+            <div className="section-card">
+              <div className="section-title">
+                <span>ACTIVE SOCKETS ({selectedProc.connections.length})</span>
+                <span className="muted">
+                  TCP:{selectedProc.tcp_count} (EST:{selectedProc.established_count} LSN:
+                  {selectedProc.listen_count}) · UDP:{selectedProc.udp_count}
+                </span>
+              </div>
+              {selectedProc.connections.length === 0 ? (
+                <div className="muted" style={{ fontSize: 11.5 }}>
+                  No currently bound TCP or UDP sockets (historical traffic retained).
+                </div>
+              ) : (
+                <div className="proc-conn-wrap">
+                  <table className="proc-conn-table">
+                    <thead>
+                      <tr>
+                        <th>PROTO</th>
+                        <th>STATE</th>
+                        <th>LOCAL</th>
+                        <th>REMOTE</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedProc.connections.map((conn, idx) => {
+                        const lanMatch = conn.remote_addr
+                          ? lanByIp.get(conn.remote_addr)
+                          : undefined;
+                        return (
+                          <tr key={`${conn.protocol}-${conn.local_port}-${conn.remote_addr ?? "none"}-${conn.remote_port ?? 0}-${idx}`}>
+                            <td className="mono-strong">{conn.protocol}</td>
+                            <td>
+                              <span
+                                className={
+                                  conn.state === "ESTABLISHED"
+                                    ? "proc-state-est"
+                                    : conn.state === "LISTEN"
+                                      ? "proc-state-listen"
+                                      : "muted"
+                                }
+                              >
+                                {conn.state}
+                              </span>
+                            </td>
+                            <td>{formatEndpoint(conn.local_addr, conn.local_port)}</td>
+                            <td>
+                              <span>
+                                {formatEndpoint(conn.remote_addr, conn.remote_port)}
+                              </span>
+                              {lanMatch && (
+                                <span className="proc-lan-tag">
+                                  [LAN: {lanMatch.display_name}]
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </aside>
+    </main>
+  );
+}

@@ -194,3 +194,53 @@ export interface TrafficSnapshot {
   link_speed_bps: number | null;
   samples: TrafficSample[];
 }
+
+export interface ProcessConnection {
+  protocol: string;
+  local_addr: string;
+  local_port: number;
+  remote_addr: string | null;
+  remote_port: number | null;
+  state: string;
+}
+
+export interface ProcessTrafficSample {
+  ts_ms: number;
+  rx_bps: number;
+  tx_bps: number;
+}
+
+export interface ProcessTrafficInfo {
+  pid: number;
+  name: string;
+  exe_path: string | null;
+  alive: boolean;
+  current_rx_bps: number;
+  current_tx_bps: number;
+  peak_rx_bps: number;
+  peak_tx_bps: number;
+  total_5m_rx_bytes: number;
+  total_5m_tx_bytes: number;
+  total_5m_bytes: number;
+  window_rx_bytes: number;
+  window_tx_bytes: number;
+  window_total_bytes: number;
+  tcp_count: number;
+  udp_count: number;
+  established_count: number;
+  listen_count: number;
+  connections: ProcessConnection[];
+  samples: ProcessTrafficSample[];
+}
+
+export interface ProcessTrafficSnapshot {
+  window_secs: number;
+  uptime_secs: number;
+  etw_active: boolean;
+  etw_status: string | null;
+  total_rx_bps: number;
+  total_tx_bps: number;
+  total_5m_rx_bytes: number;
+  total_5m_tx_bytes: number;
+  processes: ProcessTrafficInfo[];
+}

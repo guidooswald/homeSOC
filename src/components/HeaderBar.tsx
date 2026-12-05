@@ -5,9 +5,13 @@ import { SummaryCards } from "./SummaryCards";
 import { TuiTooltip } from "./TuiTooltip";
 
 export type ProfileMode = "quick" | "standard" | "custom";
+export type ActiveView = "lan" | "processes";
 
 interface HeaderBarProps {
   runtimeMode: RuntimeMode;
+  activeView: ActiveView;
+  onSelectView: (view: ActiveView) => void;
+  processCount: number;
   devices: DeviceInfo[];
   scanResult: ScanResult | null;
   interfaces: NetworkInterface[];
@@ -34,6 +38,9 @@ interface HeaderBarProps {
 
 export function HeaderBar({
   runtimeMode,
+  activeView,
+  onSelectView,
+  processCount,
   devices,
   scanResult,
   interfaces,
@@ -80,11 +87,37 @@ export function HeaderBar({
           <span className="tui-session-subtitle">
             LAN RECON &amp; TRUST MULTIPLEXER
           </span>
+
+          <div className="view-tabs" role="tablist" aria-label="Workspace View">
+            <TuiTooltip {...FIELD_EXPLANATIONS.viewLan}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeView === "lan"}
+                className={`view-tab-btn ${activeView === "lan" ? "active" : ""}`}
+                onClick={() => onSelectView("lan")}
+              >
+                [01: LAN_HOSTS ({devices.length})]
+              </button>
+            </TuiTooltip>
+            <TuiTooltip {...FIELD_EXPLANATIONS.viewProcesses}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeView === "processes"}
+                className={`view-tab-btn ${activeView === "processes" ? "active" : ""}`}
+                onClick={() => onSelectView("processes")}
+              >
+                [02: LOCAL_PROCS{processCount > 0 ? ` (${processCount})` : ""}]
+              </button>
+            </TuiTooltip>
+          </div>
         </div>
 
         <SummaryCards devices={devices} scanResult={scanResult} />
       </div>
 
+      {activeView === "lan" && (
       <div className="cli-command-bar">
         <span className="cli-prompt-prefix">$ scan</span>
 
@@ -191,8 +224,9 @@ export function HeaderBar({
           </TuiTooltip>
         )}
       </div>
+      )}
 
-      {(scanning || progress) && (
+      {(scanning || (activeView === "lan" && progress)) && (
         <div className="progress-row">
           <div className="progress-track">
             <div

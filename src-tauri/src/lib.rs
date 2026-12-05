@@ -1,4 +1,5 @@
 pub mod models;
+pub mod process_traffic;
 pub mod scanner;
 pub mod store;
 pub mod traffic;
@@ -12,9 +13,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 
 use crate::models::{
-    DeviceMetaUpdate, ImportInventoryResult, InventoryInfo, NetworkInterface, ScanRequest,
-    ScanResult, StoredDeviceRecord, TrafficSnapshot,
+    DeviceMetaUpdate, ImportInventoryResult, InventoryInfo, NetworkInterface,
+    ProcessTrafficSnapshot, ScanRequest, ScanResult, StoredDeviceRecord, TrafficSnapshot,
 };
+use crate::process_traffic::{start_process_traffic_monitor, ProcessTrafficMonitor};
 use crate::store::InventoryStore;
 use crate::traffic::{start_background_sampler, TrafficMonitor};
 
@@ -23,6 +25,7 @@ pub struct AppState {
     pub store_lock: Mutex<()>,
     pub data_dir: PathBuf,
     pub traffic: Arc<TrafficMonitor>,
+    pub process_traffic: Arc<ProcessTrafficMonitor>,
 }
 
 #[tauri::command]
@@ -133,6 +136,14 @@ async fn get_traffic_history(
         .snapshot(interface_name.as_deref(), window_secs))
 }
 
+#[tauri::command]
+async fn get_process_traffic(
+    state: State<'_, AppState>,
+    window_secs: u64,
+) -> Result<ProcessTrafficSnapshot, String> {
+    Ok(state.process_traffic.snapshot(window_secs))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[allow(deprecated)]
 pub fn run() {
@@ -146,11 +157,14 @@ pub fn run() {
                 .unwrap_or_else(|_| PathBuf::from("."));
             let traffic = Arc::new(TrafficMonitor::new());
             start_background_sampler(traffic.clone());
+            let process_traffic = Arc::new(ProcessTrafficMonitor::new());
+            let _etw_guard = start_process_traffic_monitor(process_traffic.clone());
             app.manage(AppState {
                 active_cancel: Mutex::new(None),
                 store_lock: Mutex::new(()),
                 data_dir,
                 traffic,
+                process_traffic,
             });
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -175,6 +189,7 @@ pub fn run() {
             get_last_scan,
             import_inventory,
             get_traffic_history,
+            get_process_traffic,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeSOC Tauri application");

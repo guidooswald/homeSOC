@@ -25,7 +25,11 @@ windows-sys = { version = "0.59", features = [
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
   "Win32_Networking_WinSock",
+  "Win32_System_Diagnostics_Etw",
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_IO",
+  "Win32_System_Threading",
+  "Win32_System_Time",
 ] }
 mac_oui = { version = "0.4", features = ["with-db"] }
 dns-lookup = "2"

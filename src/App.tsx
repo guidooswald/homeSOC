@@ -11,6 +11,7 @@ import {
   cancelScan,
   getInventoryInfo,
   getLastScan,
+  getProcessTraffic,
   getRuntimeMode,
   getSavedInventory,
   getTrafficHistory,
@@ -25,6 +26,7 @@ import {
   HomeSocExportBundle,
   InventoryInfo,
   NetworkInterface,
+  ProcessTrafficSnapshot,
   ScanProfile,
   ScanProgress,
   ScanRequest,
@@ -34,8 +36,9 @@ import {
   TrafficWindow,
   TrustStatus,
 } from "./types/network";
-import { HeaderBar, ProfileMode } from "./components/HeaderBar";
+import { ActiveView, HeaderBar, ProfileMode } from "./components/HeaderBar";
 import { TrafficChart } from "./components/TrafficChart";
+import { ProcessTrafficView } from "./components/ProcessTrafficView";
 import { TuiRail } from "./components/TuiRail";
 import { DeviceTable, FilterKey, SortDir, SortKey } from "./components/DeviceTable";
 import { DeviceDetailPanel } from "./components/DeviceDetailPanel";
@@ -237,6 +240,11 @@ export function App() {
   const [trafficSnapshot, setTrafficSnapshot] = useState<TrafficSnapshot | null>(null);
   const [trafficError, setTrafficError] = useState<string | null>(null);
 
+  const [activeView, setActiveView] = useState<ActiveView>("lan");
+  const [processWindow, setProcessWindow] = useState<TrafficWindow>(300);
+  const [processSnapshot, setProcessSnapshot] = useState<ProcessTrafficSnapshot | null>(null);
+  const [processError, setProcessError] = useState<string | null>(null);
+
   useEffect(() => {
     try {
       localStorage.setItem("homesoc.ui.trafficOpen", String(trafficOpen));
@@ -288,6 +296,39 @@ export function App() {
   }, [selectedIfaceName, trafficScopeAll, trafficWindow]);
 
   useEffect(() => {
+    let active = true;
+    const pollProcs = async () => {
+      try {
+        const snap = await getProcessTraffic(processWindow);
+        if (active) {
+          setProcessSnapshot(snap);
+          setProcessError(null);
+        }
+      } catch (err) {
+        if (active) {
+          setProcessError(err instanceof Error ? err.message : String(err));
+        }
+      }
+    };
+
+    void pollProcs();
+    if (activeView !== "processes") {
+      return () => {
+        active = false;
+      };
+    }
+
+    const id = window.setInterval(() => {
+      void pollProcs();
+    }, 1000);
+
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [activeView, processWindow]);
+
+  useEffect(() => {
     try {
       localStorage.setItem("homesoc.ui.railOpen", String(railOpen));
     } catch {
@@ -316,7 +357,7 @@ export function App() {
         const container = muxRef.current;
         if (!container) return;
         const rect = container.getBoundingClientRect();
-        const railWidth = railOpen ? 196 : 0;
+        const railWidth = activeView === "lan" && railOpen ? 196 : 0;
         const maxInspector = Math.max(280, rect.width - railWidth - 320);
         const nextWidth = rect.right - moveEvent.clientX;
         const clamped = Math.min(maxInspector, Math.max(280, nextWidth));
@@ -336,7 +377,7 @@ export function App() {
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onUp);
     },
-    [railOpen]
+    [activeView, railOpen]
   );
 
   const loadInterfaces = useCallback(async () => {
@@ -657,6 +698,12 @@ export function App() {
         return;
       }
 
+      if (e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        setActiveView((prev) => (prev === "lan" ? "processes" : "lan"));
+        return;
+      }
+
       if (
         (e.key === "j" || e.key === "ArrowDown") &&
         filteredDevices.length > 0
@@ -773,6 +820,9 @@ export function App() {
     <div className="app-shell">
       <HeaderBar
         runtimeMode={runtimeMode}
+        activeView={activeView}
+        onSelectView={setActiveView}
+        processCount={processSnapshot?.processes.length ?? 0}
         devices={devices}
         scanResult={scanResult}
         interfaces={interfaces}
@@ -809,57 +859,72 @@ export function App() {
         onToggleOpen={() => setTrafficOpen((prev) => !prev)}
       />
 
-      <main
-        ref={muxRef}
-        className={`mux-grid ${railOpen ? "" : "rail-hidden"}`}
-        style={{ "--inspector-width": `${inspectorWidth}px` } as CSSProperties}
-      >
-        {railOpen && (
-          <TuiRail
-            devices={devices}
-            filter={filter}
-            onFilterChange={setFilter}
+      {activeView === "processes" ? (
+        <ProcessTrafficView
+          mainRef={muxRef}
+          snapshot={processSnapshot}
+          error={processError}
+          windowSecs={processWindow}
+          onWindowChange={setProcessWindow}
+          devices={devices}
+          inspectorWidth={inspectorWidth}
+          draggingSplit={draggingSplit}
+          onSplitterPointerDown={handleSplitterPointerDown}
+          onResetSplitter={() => setInspectorWidth(460)}
+        />
+      ) : (
+        <main
+          ref={muxRef}
+          className={`mux-grid ${railOpen ? "" : "rail-hidden"}`}
+          style={{ "--inspector-width": `${inspectorWidth}px` } as CSSProperties}
+        >
+          {railOpen && (
+            <TuiRail
+              devices={devices}
+              filter={filter}
+              onFilterChange={setFilter}
+              sortBy={sortBy}
+              sortDir={sortDir}
+              onSortChange={handleSortSelect}
+              canExport={devices.length > 0 || (inventoryInfo?.record_count ?? 0) > 0}
+              onLoadSaved={() => void handleLoadSaved(false)}
+              onImportJson={(file) => void handleImportJson(file)}
+              onExportJson={() => void handleExportJson()}
+              onHide={() => setRailOpen(false)}
+            />
+          )}
+
+          <DeviceTable
+            devices={filteredDevices}
+            totalCount={devices.length}
+            selectedId={selectedDeviceId}
+            onSelect={setSelectedDeviceId}
+            search={search}
+            onSearchChange={setSearch}
+            searchInputRef={searchInputRef}
+            onLoadSaved={() => void handleLoadSaved(false)}
+            railOpen={railOpen}
+            onToggleRail={() => setRailOpen((prev) => !prev)}
             sortBy={sortBy}
             sortDir={sortDir}
             onSortChange={handleSortSelect}
-            canExport={devices.length > 0 || (inventoryInfo?.record_count ?? 0) > 0}
-            onLoadSaved={() => void handleLoadSaved(false)}
-            onImportJson={(file) => void handleImportJson(file)}
-            onExportJson={() => void handleExportJson()}
-            onHide={() => setRailOpen(false)}
           />
-        )}
 
-        <DeviceTable
-          devices={filteredDevices}
-          totalCount={devices.length}
-          selectedId={selectedDeviceId}
-          onSelect={setSelectedDeviceId}
-          search={search}
-          onSearchChange={setSearch}
-          searchInputRef={searchInputRef}
-          onLoadSaved={() => void handleLoadSaved(false)}
-          railOpen={railOpen}
-          onToggleRail={() => setRailOpen((prev) => !prev)}
-          sortBy={sortBy}
-          sortDir={sortDir}
-          onSortChange={handleSortSelect}
-        />
+          <div
+            className={`mux-splitter ${draggingSplit ? "dragging" : ""}`}
+            role="separator"
+            aria-orientation="vertical"
+            title="Drag to resize HOST_MATRIX / NODE_INSPECTOR (double-click to reset)"
+            onPointerDown={handleSplitterPointerDown}
+            onDoubleClick={() => setInspectorWidth(460)}
+          />
 
-        <div
-          className={`mux-splitter ${draggingSplit ? "dragging" : ""}`}
-          role="separator"
-          aria-orientation="vertical"
-          title="Drag to resize HOST_MATRIX / NODE_INSPECTOR (double-click to reset)"
-          onPointerDown={handleSplitterPointerDown}
-          onDoubleClick={() => setInspectorWidth(460)}
-        />
-
-        <DeviceDetailPanel
-          device={selectedDevice}
-          onUpdateMeta={handleUpdateMeta}
-        />
-      </main>
+          <DeviceDetailPanel
+            device={selectedDevice}
+            onUpdateMeta={handleUpdateMeta}
+          />
+        </main>
+      )}
 
       <footer className="tui-status-bar">
         <div className="tui-status-left">
@@ -875,7 +940,7 @@ export function App() {
         </div>
         <TuiTooltip {...FIELD_EXPLANATIONS.hotkeyLegend}>
           <div className="tui-status-right">
-            J/K NAV · / GREP · 1-6 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR
+            P PROCS · J/K NAV · / GREP · 1-6 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR
           </div>
         </TuiTooltip>
       </footer>

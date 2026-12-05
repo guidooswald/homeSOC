@@ -213,3 +213,57 @@ pub struct TrafficSnapshot {
     pub link_speed_bps: Option<u64>,
     pub samples: Vec<TrafficSample>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessConnection {
+    pub protocol: String,
+    pub local_addr: String,
+    pub local_port: u16,
+    pub remote_addr: Option<String>,
+    pub remote_port: Option<u16>,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessTrafficSample {
+    pub ts_ms: i64,
+    pub rx_bps: u64,
+    pub tx_bps: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessTrafficInfo {
+    pub pid: u32,
+    pub name: String,
+    pub exe_path: Option<String>,
+    pub alive: bool,
+    pub current_rx_bps: u64,
+    pub current_tx_bps: u64,
+    pub peak_rx_bps: u64,
+    pub peak_tx_bps: u64,
+    pub total_5m_rx_bytes: u64,
+    pub total_5m_tx_bytes: u64,
+    pub total_5m_bytes: u64,
+    pub window_rx_bytes: u64,
+    pub window_tx_bytes: u64,
+    pub window_total_bytes: u64,
+    pub tcp_count: usize,
+    pub udp_count: usize,
+    pub established_count: usize,
+    pub listen_count: usize,
+    pub connections: Vec<ProcessConnection>,
+    pub samples: Vec<ProcessTrafficSample>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessTrafficSnapshot {
+    pub window_secs: u64,
+    pub uptime_secs: u64,
+    pub etw_active: bool,
+    pub etw_status: Option<String>,
+    pub total_rx_bps: u64,
+    pub total_tx_bps: u64,
+    pub total_5m_rx_bytes: u64,
+    pub total_5m_tx_bytes: u64,
+    pub processes: Vec<ProcessTrafficInfo>,
+}

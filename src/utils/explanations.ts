@@ -703,4 +703,37 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     title: "TRAFFIC INTERFACE SCOPE",
     body: "Toggle between the currently selected adapter in --iface and an aggregate across all active hardware NICs.",
   },
+  viewLan: {
+    title: "VIEW :: LAN HOSTS",
+    body: "Scan and inspect devices on your local subnet (ARP, ICMP, mDNS, SSDP, NetBIOS, ports, and trust classification).",
+  },
+  viewProcesses: {
+    title: "VIEW :: LOCAL PROCESSES",
+    body: "Monitor running local Windows processes, per-process RX/TX history charts, 5-minute top consumers, and active TCP/UDP sockets.",
+    note: "Shortcut: P toggles between LAN Hosts and Local Processes.",
+  },
+  procEtwStatus: {
+    title: "WINSOCK AFD ETW CAPTURE",
+    body: "Real-time per-process socket byte attribution via Microsoft-Windows-Winsock-AFD Event Tracing for Windows + IP Helper socket table.",
+  },
+  procColProcess: {
+    title: "LOCAL PROCESS & PID",
+    body: "Executable image name, Windows Process ID (PID), and whether the process is still running or recently exited within the retention window.",
+  },
+  procCol5m: {
+    title: "5-MINUTE TOTAL TRAFFIC",
+    body: "Cumulative inbound (RX) plus outbound (TX) bytes transferred by this process over the rolling last 5 minutes (default descending sort).",
+  },
+  procColLive: {
+    title: "LIVE PROCESS RATE",
+    body: "Current 1-second inbound (IN ▼) and outbound (OUT ▲) byte rate plus peak throughput inside the selected chart window.",
+  },
+  procColHistory: {
+    title: "PER-PROCESS TRAFFIC SPARKLINE",
+    body: "Mini dual-series chart of inbound (green) and outbound (amber) B/s over the selected history window (1m–1h).",
+  },
+  procColSockets: {
+    title: "ACTIVE TCP/UDP SOCKETS",
+    body: "Current open TCP connections (ESTABLISHED / LISTEN / other states) and bound UDP endpoints owned by this PID.",
+  },
 };
