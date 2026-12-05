@@ -5,6 +5,7 @@ import { TuiTooltip } from "./TuiTooltip";
 
 interface TrafficChartProps {
   snapshot: TrafficSnapshot | null;
+  error?: string | null;
   windowSecs: TrafficWindow;
   onWindowChange: (win: TrafficWindow) => void;
   scopeAll: boolean;
@@ -66,6 +67,7 @@ function halfWindowLabel(secs: TrafficWindow): string {
 
 export function TrafficChart({
   snapshot,
+  error,
   windowSecs,
   onWindowChange,
   scopeAll,
@@ -160,6 +162,13 @@ export function TrafficChart({
   const scopeLabel =
     scopeAll || !selectedIfaceName ? "ALL_NICS" : selectedIfaceName;
 
+  const is404Error = Boolean(error && /404/.test(error));
+  const errorMessage = error
+    ? is404Error
+      ? 'BACKEND OUTDATED (/api/traffic 404) — stop (Ctrl+C) and restart "npm run web"'
+      : `TRAFFIC POLL ERROR — ${error}`
+    : null;
+
   return (
     <section className="traffic-pane">
       <div className="traffic-bar">
@@ -185,6 +194,12 @@ export function TrafficChart({
               </span>
             </span>
           </TuiTooltip>
+
+          {errorMessage && (
+            <span className="traffic-err-badge">
+              {is404Error ? "[! BACKEND RESTART NEEDED]" : "[! ERR]"}
+            </span>
+          )}
         </div>
 
         <div className="traffic-controls">
@@ -296,6 +311,13 @@ export function TrafficChart({
               />
             )}
 
+            {chart.pts.length === 1 && (
+              <g>
+                <circle cx={chart.pts[0].x} cy={chart.pts[0].yRx} r="2.5" fill="#7cb369" />
+                <circle cx={chart.pts[0].x} cy={chart.pts[0].yTx} r="2.5" fill="#e59f3c" />
+              </g>
+            )}
+
             {/* Hover crosshair */}
             {hoveredPoint && (
               <g>
@@ -356,6 +378,10 @@ export function TrafficChart({
                 OUT {formatRate(hoveredSample.tx_bps)} ({hoveredSample.tx_pps} pps)
               </span>
             </div>
+          )}
+
+          {errorMessage && samples.length === 0 && (
+            <div className="traffic-error-overlay">{errorMessage}</div>
           )}
         </div>
       )}

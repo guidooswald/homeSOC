@@ -235,6 +235,7 @@ export function App() {
   });
   const [trafficScopeAll, setTrafficScopeAll] = useState(false);
   const [trafficSnapshot, setTrafficSnapshot] = useState<TrafficSnapshot | null>(null);
+  const [trafficError, setTrafficError] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -264,9 +265,14 @@ export function App() {
     const poll = async () => {
       try {
         const snap = await getTrafficHistory(ifaceParam, trafficWindow);
-        if (active) setTrafficSnapshot(snap);
-      } catch {
-        // Ignore transient poll errors while backend starts
+        if (active) {
+          setTrafficSnapshot(snap);
+          setTrafficError(null);
+        }
+      } catch (err) {
+        if (active) {
+          setTrafficError(err instanceof Error ? err.message : String(err));
+        }
       }
     };
 
@@ -793,6 +799,7 @@ export function App() {
 
       <TrafficChart
         snapshot={trafficSnapshot}
+        error={trafficError}
         windowSecs={trafficWindow}
         onWindowChange={setTrafficWindow}
         scopeAll={trafficScopeAll}
