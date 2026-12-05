@@ -407,3 +407,117 @@ export interface DeepInvestigationResult {
   findings: SecurityFinding[];
   probe_notes: string[];
 }
+
+export type WifiBand = "2.4ghz" | "5ghz" | "6ghz";
+export type WifiScanMode = "once" | "1s" | "5s" | "10s";
+
+export interface WifiAdapterInfo {
+  guid: string;
+  description: string;
+  state: string;
+  supported_phys: string[];
+  supported_bands: string[];
+  connected_ssid: string | null;
+  connected_bssid: string | null;
+  connected_channel: number | null;
+  connected_band: string | null;
+  connected_rssi_dbm: number | null;
+  connected_signal_pct: number | null;
+  connected_rx_kbps: number | null;
+  connected_tx_kbps: number | null;
+  connected_phy: string | null;
+  connected_auth: string | null;
+  connected_cipher: string | null;
+}
+
+export interface WifiNetworkEntry {
+  id: string;
+  ssid: string;
+  hidden: boolean;
+  bssid: string;
+  vendor: string | null;
+  is_randomized_mac: boolean;
+  connected: boolean;
+  band: string;
+  channel: number;
+  center_channel: number;
+  primary_freq_mhz: number;
+  center_freq_mhz: number;
+  channel_width_mhz: number;
+  freq_start_mhz: number;
+  freq_end_mhz: number;
+  rssi_dbm: number;
+  signal_pct: number;
+  phy_type: string;
+  wifi_generation: string;
+  bss_type: string;
+  security: string;
+  auth_suite: string | null;
+  cipher_suite: string | null;
+  pmf_status: string | null;
+  wps_enabled: boolean;
+  country_code: string | null;
+  beacon_interval_ms: number;
+  max_rate_mbps: number;
+  bss_load_stations: number | null;
+  channel_utilization_pct: number | null;
+  roaming_standards: string[];
+  overlapping_bssids: string[];
+  overlap_severity: "none" | "adjacent" | "co-channel" | string;
+  ap_uptime_secs: number;
+}
+
+export interface WifiOverlapPair {
+  band: string;
+  bssid_a: string;
+  ssid_a: string;
+  channel_a: number;
+  width_a: number;
+  rssi_a: number;
+  bssid_b: string;
+  ssid_b: string;
+  channel_b: number;
+  width_b: number;
+  rssi_b: number;
+  overlap_type: "co-channel" | "adjacent" | string;
+  overlap_mhz: number;
+  severity: "high" | "medium" | "low" | string;
+}
+
+export interface WifiChannelScore {
+  channel: number;
+  freq_mhz: number;
+  score: number;
+  co_channel_count: number;
+  adjacent_count: number;
+  strongest_interference_dbm: number | null;
+  is_dfs: boolean;
+  is_preferred: boolean;
+}
+
+export interface WifiBandRecommendation {
+  band: string;
+  supported: boolean;
+  network_count: number;
+  overlap_count: number;
+  current_channel: number | null;
+  current_width_mhz: number | null;
+  current_score: number | null;
+  recommended_channel: number;
+  recommended_width_mhz: number;
+  recommended_score: number;
+  should_switch: boolean;
+  reason: string;
+  channel_scores: WifiChannelScore[];
+}
+
+export interface WifiScanSnapshot {
+  scanned_at: string;
+  scan_triggered: boolean;
+  adapter: WifiAdapterInfo | null;
+  adapters: WifiAdapterInfo[];
+  networks: WifiNetworkEntry[];
+  overlaps: WifiOverlapPair[];
+  recommendations: WifiBandRecommendation[];
+  status_note: string | null;
+}

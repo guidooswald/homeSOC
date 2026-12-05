@@ -18,6 +18,7 @@ import {
   getTrafficHistory,
   importInventory,
   listInterfaces,
+  scanWifi,
   startDeepInvestigation,
   startScan,
   subscribeInvestigationProgress,
@@ -42,10 +43,13 @@ import {
   TrafficSnapshot,
   TrafficWindow,
   TrustStatus,
+  WifiScanMode,
+  WifiScanSnapshot,
 } from "./types/network";
 import { ActiveView, HeaderBar, ProfileMode } from "./components/HeaderBar";
 import { TrafficChart } from "./components/TrafficChart";
 import { ProcessTrafficView } from "./components/ProcessTrafficView";
+import { WifiRssiSample, WifiView } from "./components/WifiView";
 import { TuiRail } from "./components/TuiRail";
 import {
   DeviceTable,
@@ -300,6 +304,14 @@ export function App() {
       return 600;
     }
   });
+  const [wifiInspectorWidth, setWifiInspectorWidth] = useState<number>(() => {
+    try {
+      const raw = Number(localStorage.getItem("homesoc.ui.wifiInspectorWidth"));
+      return Number.isFinite(raw) && raw >= 320 && raw <= 1400 ? raw : 460;
+    } catch {
+      return 460;
+    }
+  });
   const [draggingSplit, setDraggingSplit] = useState(false);
   const muxRef = useRef<HTMLElement | null>(null);
 
@@ -353,6 +365,24 @@ export function App() {
   });
   const [processSnapshot, setProcessSnapshot] = useState<ProcessTrafficSnapshot | null>(null);
   const [processError, setProcessError] = useState<string | null>(null);
+
+  const [wifiScanMode, setWifiScanMode] = useState<WifiScanMode>(() => {
+    try {
+      const saved = localStorage.getItem("homesoc.ui.wifiScanMode");
+      if (saved === "once" || saved === "1s" || saved === "5s" || saved === "10s") {
+        return saved;
+      }
+      return "5s";
+    } catch {
+      return "5s";
+    }
+  });
+  const [wifiSnapshot, setWifiSnapshot] = useState<WifiScanSnapshot | null>(null);
+  const [wifiError, setWifiError] = useState<string | null>(null);
+  const [wifiScanning, setWifiScanning] = useState(false);
+  const [selectedWifiBssid, setSelectedWifiBssid] = useState<string | null>(null);
+  const [wifiSignalHistory, setWifiSignalHistory] = useState<Record<string, WifiRssiSample[]>>({});
+  const wifiInFlightRef = useRef(false);
 
   const [investigatingDeviceId, setInvestigatingDeviceId] = useState<string | null>(null);
   const [investigationProgress, setInvestigationProgress] =
@@ -508,6 +538,73 @@ export function App() {
 
   useEffect(() => {
     try {
+      localStorage.setItem("homesoc.ui.wifiScanMode", wifiScanMode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [wifiScanMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("homesoc.ui.wifiInspectorWidth", String(Math.round(wifiInspectorWidth)));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [wifiInspectorWidth]);
+
+  const runWifiScan = useCallback(async (active: boolean, waitMs: number, showBusy: boolean) => {
+    if (wifiInFlightRef.current) return;
+    wifiInFlightRef.current = true;
+    if (showBusy) setWifiScanning(true);
+    try {
+      const snap = await scanWifi(active, waitMs);
+      setWifiSnapshot(snap);
+      setWifiError(null);
+      const nowMs = Date.now();
+      setWifiSignalHistory((prev) => {
+        const next: Record<string, WifiRssiSample[]> = { ...prev };
+        for (const net of snap.networks) {
+          const existing = next[net.bssid] ?? [];
+          const updated = [...existing, { ts_ms: nowMs, rssi_dbm: net.rssi_dbm }];
+          next[net.bssid] = updated.length > 60 ? updated.slice(updated.length - 60) : updated;
+        }
+        return next;
+      });
+      setSelectedWifiBssid((prev) => {
+        if (prev && snap.networks.some((n) => n.bssid === prev)) return prev;
+        return snap.networks[0]?.bssid ?? null;
+      });
+    } catch (err) {
+      setWifiError(err instanceof Error ? err.message : String(err));
+    } finally {
+      wifiInFlightRef.current = false;
+      if (showBusy) setWifiScanning(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeView !== "wifi") return;
+
+    // Populate on entry if no data yet or starting active polling
+    void runWifiScan(true, wifiSnapshot ? 0 : 900, !wifiSnapshot);
+
+    if (wifiScanMode === "once") {
+      return;
+    }
+
+    const intervalMs =
+      wifiScanMode === "1s" ? 1000 : wifiScanMode === "5s" ? 5000 : 10000;
+    const id = window.setInterval(() => {
+      void runWifiScan(true, 0, false);
+    }, intervalMs);
+
+    return () => {
+      window.clearInterval(id);
+    };
+  }, [activeView, wifiScanMode, runWifiScan]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem("homesoc.ui.procInspectorWidth", String(Math.round(procInspectorWidth)));
     } catch {
       // Ignore storage errors
@@ -527,11 +624,15 @@ export function App() {
         const container = muxRef.current;
         if (!container) return;
         const rect = container.getBoundingClientRect();
-        if (activeView === "processes") {
-          const maxProcInspector = Math.max(320, rect.width - 360);
+        if (activeView === "processes" || activeView === "wifi") {
+          const maxInspector = Math.max(320, rect.width - 360);
           const nextWidth = rect.right - moveEvent.clientX;
-          const clamped = Math.min(maxProcInspector, Math.max(320, nextWidth));
-          setProcInspectorWidth(Math.round(clamped));
+          const clamped = Math.min(maxInspector, Math.max(320, nextWidth));
+          if (activeView === "wifi") {
+            setWifiInspectorWidth(Math.round(clamped));
+          } else {
+            setProcInspectorWidth(Math.round(clamped));
+          }
           return;
         }
         const railWidth = railOpen ? 196 : 0;
@@ -1008,7 +1109,13 @@ export function App() {
 
       if (e.key.toLowerCase() === "p") {
         e.preventDefault();
-        setActiveView((prev) => (prev === "lan" ? "processes" : "lan"));
+        setActiveView((prev) => (prev === "processes" ? "lan" : "processes"));
+        return;
+      }
+
+      if (e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        setActiveView((prev) => (prev === "wifi" ? "lan" : "wifi"));
         return;
       }
 
@@ -1175,6 +1282,7 @@ export function App() {
         activeView={activeView}
         onSelectView={setActiveView}
         processCount={processSnapshot?.processes.length ?? 0}
+        wifiCount={wifiSnapshot?.networks.length ?? 0}
         devices={devices}
         scanResult={scanResult}
         interfaces={interfaces}
@@ -1216,6 +1324,23 @@ export function App() {
           draggingSplit={draggingSplit}
           onSplitterPointerDown={handleSplitterPointerDown}
           onResetSplitter={() => setProcInspectorWidth(600)}
+        />
+      ) : activeView === "wifi" ? (
+        <WifiView
+          mainRef={muxRef}
+          snapshot={wifiSnapshot}
+          error={wifiError}
+          scanning={wifiScanning}
+          scanMode={wifiScanMode}
+          onScanModeChange={setWifiScanMode}
+          onScanNow={() => void runWifiScan(true, 1200, true)}
+          selectedBssid={selectedWifiBssid}
+          onSelectBssid={setSelectedWifiBssid}
+          signalHistory={wifiSignalHistory}
+          inspectorWidth={wifiInspectorWidth}
+          draggingSplit={draggingSplit}
+          onSplitterPointerDown={handleSplitterPointerDown}
+          onResetSplitter={() => setWifiInspectorWidth(460)}
         />
       ) : (
         <main
@@ -1326,8 +1451,10 @@ export function App() {
         <TuiTooltip {...FIELD_EXPLANATIONS.hotkeyLegend}>
           <div className="tui-status-right">
             {activeView === "processes"
-              ? "P LAN · J/K NAV · / GREP · 1-4 FILTER · L SCOPE · T TRAFFIC · R REFRESH · ESC CLR"
-              : "P PROCS · J/K NAV · / GREP · 1-8 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR"}
+              ? "P LAN · W WIFI · J/K NAV · / GREP · 1-4 FILTER · L SCOPE · T TRAFFIC · R REFRESH · ESC CLR"
+              : activeView === "wifi"
+                ? "W LAN · P PROCS · T TRAFFIC · ONCE / 1s / 5s / 10s POLL · CLICK AP CURVE TO INSPECT"
+                : "P PROCS · W WIFI · J/K NAV · / GREP · 1-8 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR"}
           </div>
         </TuiTooltip>
       </footer>

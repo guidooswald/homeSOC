@@ -6,6 +6,7 @@ pub mod process_traffic;
 pub mod scanner;
 pub mod store;
 pub mod traffic;
+pub mod wifi;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,7 +20,7 @@ use crate::dhcp_sniffer::{start_dhcp_listener, DhcpMonitor};
 use crate::models::{
     DeepInvestigationRequest, DeepInvestigationResult, DeviceMetaUpdate, ImportInventoryResult,
     InventoryInfo, NetworkInterface, ProcessTrafficSnapshot, ScanRequest, ScanResult,
-    StoredDeviceRecord, TrafficSnapshot,
+    StoredDeviceRecord, TrafficSnapshot, WifiScanSnapshot,
 };
 use crate::process_traffic::{
     start_process_traffic_monitor, ProcessTrafficMonitor, TrafficFilterMode,
@@ -184,6 +185,18 @@ async fn cancel_deep_investigation(device_id: String) -> Result<bool, String> {
     Ok(investigator::cancel_deep_investigation(&device_id))
 }
 
+#[tauri::command]
+async fn scan_wifi(
+    active: Option<bool>,
+    wait_ms: Option<u64>,
+) -> Result<WifiScanSnapshot, String> {
+    let active_scan = active.unwrap_or(false);
+    let wait = wait_ms.unwrap_or(0);
+    tokio::task::spawn_blocking(move || wifi::scan_wifi(active_scan, wait))
+        .await
+        .map_err(|e| format!("Failed to join Wi-Fi scan task: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[allow(deprecated)]
 pub fn run() {
@@ -235,6 +248,7 @@ pub fn run() {
             get_process_traffic,
             start_deep_investigation,
             cancel_deep_investigation,
+            scan_wifi,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeSOC Tauri application");

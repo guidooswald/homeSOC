@@ -15,6 +15,7 @@ import {
   ScanResult,
   StoredDeviceRecord,
   TrafficSnapshot,
+  WifiScanSnapshot,
 } from "../types/network";
 
 export type RuntimeMode = "tauri" | "web";
@@ -249,4 +250,18 @@ export async function subscribeInvestigationProgress(
     );
     source.close();
   };
+}
+
+export async function scanWifi(
+  active = false,
+  waitMs = 0
+): Promise<WifiScanSnapshot> {
+  if (isTauri()) {
+    return invoke<WifiScanSnapshot>("scan_wifi", { active, waitMs });
+  }
+  const params = new URLSearchParams({
+    active: active ? "true" : "false",
+    wait_ms: String(waitMs),
+  });
+  return apiRequest<WifiScanSnapshot>(`/api/wifi/scan?${params.toString()}`);
 }

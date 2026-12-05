@@ -732,6 +732,35 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     body: "Monitor running local Windows processes, per-process RX/TX history charts, 5-minute top consumers, and active TCP/UDP sockets.",
     note: "Shortcut: P toggles between LAN Hosts and Local Processes.",
   },
+  viewWifi: {
+    title: "VIEW :: 03 WIFI SPECTRUM",
+    body: "Analyze all Wi-Fi networks in range across 2.4 GHz, 5 GHz, and 6 GHz bands, inspect RF channel overlaps, and view optimal channel recommendations.",
+    note: "Shortcut: W switches to/from Wi-Fi Analyzer.",
+  },
+  wifiScanMode: {
+    title: "WIFI SCAN SCHEDULE",
+    body: "ONCE captures an on-demand active RF probe; 1s, 5s, and 10s poll continuously and trigger throttled driver beacon sweeps.",
+  },
+  wifiOverlap: {
+    title: "CHANNEL OVERLAP ANALYSIS",
+    body: "Adjacent-channel overlap (two APs sharing partial spectrum, e.g. Ch 4 overlapping Ch 1 & 6 on 2.4 GHz) causes destructive RF collisions even worse than co-channel sharing.",
+  },
+  wifiChannelRec: {
+    title: "CHANNEL RECOMMENDATION ENGINE",
+    body: "Scores every channel from 0–100 based on co-channel and adjacent-channel overlap weighted by neighbor RSSI, channel width, and DFS status.",
+  },
+  wifiBssLoad: {
+    title: "802.11e QBSS LOAD",
+    body: "Station count and airtime channel utilization (%) directly advertised in AP beacon/probe frames when supported by the access point.",
+  },
+  wifiPmf: {
+    title: "PROTECTED MANAGEMENT FRAMES (802.11w)",
+    body: "Protects deauthentication and disassociation frames against spoofing attacks. Required on WPA3, optional/capable on WPA2.",
+  },
+  wifiWps: {
+    title: "WI-FI PROTECTED SETUP (WPS)",
+    body: "Advertises WPS PIN/PBC support in beacon vendor IEs. WPS PIN mode is historically vulnerable to brute-force Pixie-Dust attacks.",
+  },
   procEtwStatus: {
     title: "WINSOCK AFD ETW CAPTURE",
     body: "Real-time per-process socket byte attribution via Microsoft-Windows-Winsock-AFD Event Tracing for Windows + IP Helper socket table.",

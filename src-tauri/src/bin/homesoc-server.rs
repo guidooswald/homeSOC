@@ -23,8 +23,9 @@ use homesoc_lib::models::{
     DeepInvestigationProgress, DeepInvestigationRequest, DeepInvestigationResult,
     DeviceMetaUpdate, ImportInventoryResult, InventoryInfo, NetworkInterface,
     ProcessTrafficSnapshot, ScanProgress, ScanRequest, ScanResult, StoredDeviceRecord,
-    TrafficSnapshot,
+    TrafficSnapshot, WifiScanSnapshot,
 };
+use homesoc_lib::wifi;
 use homesoc_lib::process_traffic::{
     start_process_traffic_monitor, ProcessTrafficMonitor, TrafficFilterMode,
 };
@@ -255,6 +256,27 @@ async fn get_process_traffic_handler(
 }
 
 #[derive(Deserialize)]
+struct WifiScanQuery {
+    active: Option<String>,
+    wait_ms: Option<u64>,
+}
+
+async fn scan_wifi_handler(
+    Query(query): Query<WifiScanQuery>,
+) -> Result<Json<WifiScanSnapshot>, ApiError> {
+    let active_scan = matches!(
+        query.active.as_deref().map(str::trim),
+        Some("1" | "true" | "TRUE" | "yes")
+    );
+    let wait_ms = query.wait_ms.unwrap_or(0);
+    let snapshot = tokio::task::spawn_blocking(move || wifi::scan_wifi(active_scan, wait_ms))
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to join Wi-Fi scan task: {e}")))?
+        .map_err(ApiError::internal)?;
+    Ok(Json(snapshot))
+}
+
+#[derive(Deserialize)]
 struct CancelInvestigationBody {
     device_id: String,
 }
@@ -342,6 +364,7 @@ async fn main() {
         .route("/api/inventory/import", post(import_inventory_handler))
         .route("/api/traffic", get(get_traffic_handler))
         .route("/api/processes/traffic", get(get_process_traffic_handler))
+        .route("/api/wifi/scan", get(scan_wifi_handler))
         .route("/api/investigate", post(start_deep_investigation_handler))
         .route(
             "/api/investigate/cancel",

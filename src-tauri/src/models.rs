@@ -464,3 +464,120 @@ pub struct DeepInvestigationResult {
     pub findings: Vec<SecurityFinding>,
     pub probe_notes: Vec<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WifiAdapterInfo {
+    pub guid: String,
+    pub description: String,
+    pub state: String,
+    pub supported_phys: Vec<String>,
+    pub supported_bands: Vec<String>,
+    pub connected_ssid: Option<String>,
+    pub connected_bssid: Option<String>,
+    pub connected_channel: Option<u16>,
+    pub connected_band: Option<String>,
+    pub connected_rssi_dbm: Option<i32>,
+    pub connected_signal_pct: Option<u8>,
+    pub connected_rx_kbps: Option<u32>,
+    pub connected_tx_kbps: Option<u32>,
+    pub connected_phy: Option<String>,
+    pub connected_auth: Option<String>,
+    pub connected_cipher: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WifiNetworkEntry {
+    pub id: String,
+    pub ssid: String,
+    pub hidden: bool,
+    pub bssid: String,
+    pub vendor: Option<String>,
+    pub is_randomized_mac: bool,
+    pub connected: bool,
+    pub band: String,
+    pub channel: u16,
+    pub center_channel: u16,
+    pub primary_freq_mhz: u32,
+    pub center_freq_mhz: u32,
+    pub channel_width_mhz: u16,
+    pub freq_start_mhz: f64,
+    pub freq_end_mhz: f64,
+    pub rssi_dbm: i32,
+    pub signal_pct: u8,
+    pub phy_type: String,
+    pub wifi_generation: String,
+    pub bss_type: String,
+    pub security: String,
+    pub auth_suite: Option<String>,
+    pub cipher_suite: Option<String>,
+    pub pmf_status: Option<String>,
+    pub wps_enabled: bool,
+    pub country_code: Option<String>,
+    pub beacon_interval_ms: u16,
+    pub max_rate_mbps: f32,
+    pub bss_load_stations: Option<u16>,
+    pub channel_utilization_pct: Option<u8>,
+    pub roaming_standards: Vec<String>,
+    pub overlapping_bssids: Vec<String>,
+    pub overlap_severity: String,
+    pub ap_uptime_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WifiOverlapPair {
+    pub band: String,
+    pub bssid_a: String,
+    pub ssid_a: String,
+    pub channel_a: u16,
+    pub width_a: u16,
+    pub rssi_a: i32,
+    pub bssid_b: String,
+    pub ssid_b: String,
+    pub channel_b: u16,
+    pub width_b: u16,
+    pub rssi_b: i32,
+    pub overlap_type: String,
+    pub overlap_mhz: f64,
+    pub severity: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WifiChannelScore {
+    pub channel: u16,
+    pub freq_mhz: u32,
+    pub score: u8,
+    pub co_channel_count: usize,
+    pub adjacent_count: usize,
+    pub strongest_interference_dbm: Option<i32>,
+    pub is_dfs: bool,
+    pub is_preferred: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WifiBandRecommendation {
+    pub band: String,
+    pub supported: bool,
+    pub network_count: usize,
+    pub overlap_count: usize,
+    pub current_channel: Option<u16>,
+    pub current_width_mhz: Option<u16>,
+    pub current_score: Option<u8>,
+    pub recommended_channel: u16,
+    pub recommended_width_mhz: u16,
+    pub recommended_score: u8,
+    pub should_switch: bool,
+    pub reason: String,
+    pub channel_scores: Vec<WifiChannelScore>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WifiScanSnapshot {
+    pub scanned_at: String,
+    pub scan_triggered: bool,
+    pub adapter: Option<WifiAdapterInfo>,
+    pub adapters: Vec<WifiAdapterInfo>,
+    pub networks: Vec<WifiNetworkEntry>,
+    pub overlaps: Vec<WifiOverlapPair>,
+    pub recommendations: Vec<WifiBandRecommendation>,
+    pub status_note: Option<String>,
+}

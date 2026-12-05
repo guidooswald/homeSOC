@@ -5,13 +5,14 @@ import { SummaryCards } from "./SummaryCards";
 import { TuiTooltip } from "./TuiTooltip";
 
 export type ProfileMode = "quick" | "standard" | "custom";
-export type ActiveView = "lan" | "processes";
+export type ActiveView = "lan" | "processes" | "wifi";
 
 interface HeaderBarProps {
   runtimeMode: RuntimeMode;
   activeView: ActiveView;
   onSelectView: (view: ActiveView) => void;
   processCount: number;
+  wifiCount: number;
   devices: DeviceInfo[];
   scanResult: ScanResult | null;
   interfaces: NetworkInterface[];
@@ -42,6 +43,7 @@ export function HeaderBar({
   activeView,
   onSelectView,
   processCount,
+  wifiCount,
   devices,
   scanResult,
   interfaces,
@@ -111,6 +113,17 @@ export function HeaderBar({
                 onClick={() => onSelectView("processes")}
               >
                 [02: LOCAL_PROCS{processCount > 0 ? ` (${processCount})` : ""}]
+              </button>
+            </TuiTooltip>
+            <TuiTooltip {...FIELD_EXPLANATIONS.viewWifi}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeView === "wifi"}
+                className={`view-tab-btn ${activeView === "wifi" ? "active" : ""}`}
+                onClick={() => onSelectView("wifi")}
+              >
+                [03: WIFI{wifiCount > 0 ? ` (${wifiCount})` : ""}]
               </button>
             </TuiTooltip>
           </div>
