@@ -1135,6 +1135,7 @@ export function App() {
         notice={notice}
         onDismissError={() => setError(null)}
         onDismissNotice={() => setNotice(null)}
+        onDismissProgress={() => setProgress(null)}
         onRefreshInterfaces={loadInterfaces}
         onStartScan={handleStartScan}
         onCancelScan={handleCancelScan}

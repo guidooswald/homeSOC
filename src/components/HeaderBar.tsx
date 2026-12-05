@@ -31,6 +31,7 @@ interface HeaderBarProps {
   notice: string | null;
   onDismissError: () => void;
   onDismissNotice: () => void;
+  onDismissProgress: () => void;
   onRefreshInterfaces: () => void;
   onStartScan: () => void;
   onCancelScan: () => void;
@@ -60,6 +61,7 @@ export function HeaderBar({
   notice,
   onDismissError,
   onDismissNotice,
+  onDismissProgress,
   onRefreshInterfaces,
   onStartScan,
   onCancelScan,
@@ -238,6 +240,17 @@ export function HeaderBar({
             [{String(progress?.percent ?? 5).padStart(3, " ")}%]{" "}
             {progress ? progress.message : "Initializing probe..."}
           </div>
+          {!scanning && progress && (
+            <button
+              className="btn btn-sm"
+              style={{ marginLeft: "auto", flexShrink: 0 }}
+              onClick={onDismissProgress}
+              type="button"
+              title="Close scan result row"
+            >
+              [x]
+            </button>
+          )}
         </div>
       )}
 
