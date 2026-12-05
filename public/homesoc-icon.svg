@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="hs-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#221d17" />
+      <stop offset="100%" stop-color="#110f0c" />
+    </linearGradient>
+    <linearGradient id="hs-shield-fill" x1="32" y1="12" x2="32" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#272119" />
+      <stop offset="100%" stop-color="#15120e" />
+    </linearGradient>
+  </defs>
+
+  <!-- Outer rounded terminal badge -->
+  <rect x="3" y="3" width="58" height="58" rx="13" fill="url(#hs-bg)" stroke="#e59f3c" stroke-width="2.6" />
+
+  <!-- Corner telemetry ticks -->
+  <path d="M11 16 V11 H16" stroke="#7cb369" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.85" />
+  <path d="M48 53 H53 V48" stroke="#e59f3c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.65" />
+
+  <!-- Geometric Home-Shield silhouette -->
+  <path
+    d="M32 12 L50 25.5 V34.5 C50 44.2 42.3 50.6 32 54 C21.7 50.6 14 44.2 14 34.5 V25.5 Z"
+    fill="url(#hs-shield-fill)"
+    stroke="#f0ad4e"
+    stroke-width="3.2"
+    stroke-linejoin="round"
+  />
+
+  <!-- Inner radar / Wi-Fi arcs -->
+  <path
+    d="M22.5 32.5 C25 29.4 28.3 27.8 32 27.8 C35.7 27.8 39 29.4 41.5 32.5"
+    stroke="#7cb369"
+    stroke-width="3"
+    stroke-linecap="round"
+  />
+  <path
+    d="M26.2 37.2 C27.8 35.3 29.8 34.3 32 34.3 C34.2 34.3 36.2 35.3 37.8 37.2"
+    stroke="#9ad17b"
+    stroke-width="3"
+    stroke-linecap="round"
+  />
+
+  <!-- Live node core -->
+  <circle cx="32" cy="43" r="3.4" fill="#9ad17b" />
+</svg>

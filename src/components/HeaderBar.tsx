@@ -76,6 +76,14 @@ export function HeaderBar({
     <header className="tui-header">
       <div className="tui-session-bar">
         <div className="tui-brand-group">
+          <img
+            src="/homesoc-icon.svg"
+            alt=""
+            className="tui-brand-icon"
+            width={18}
+            height={18}
+            aria-hidden="true"
+          />
           <TuiTooltip {...FIELD_EXPLANATIONS.brandBadge}>
             <span className="tui-session-badge">HOMESOC::0.1</span>
           </TuiTooltip>
