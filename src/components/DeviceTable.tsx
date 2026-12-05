@@ -11,6 +11,7 @@ import {
   TRUST_EXPLANATIONS,
 } from "../utils/explanations";
 import { CategoryIcon, categoryIconTone, DEVICE_CATEGORIES } from "./CategoryIcon";
+import { classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
 import { TuiTooltip } from "./TuiTooltip";
 
 export type FilterKey =
@@ -42,6 +43,7 @@ interface DeviceTableProps {
     deviceId: string,
     customCategory: string | null
   ) => Promise<void>;
+  selfIps: ReadonlySet<string>;
 }
 
 const TRUST_TOKEN: Record<TrustStatus, string> = {
@@ -66,6 +68,7 @@ export function DeviceTable({
   sortDir,
   onSortChange,
   onUpdateCategory,
+  selfIps,
 }: DeviceTableProps) {
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const sortArrow = (key: SortKey) =>
@@ -311,7 +314,19 @@ export function DeviceTable({
                     </td>
 
                     <td>
-                      <div>{device.ip}</div>
+                      {(() => {
+                        const scope = device.is_local_host
+                          ? "self"
+                          : classifyIpScope(device.ip, selfIps);
+                        return (
+                          <div
+                            className={`ip-addr ${ipScopeClass(scope)}`}
+                            title={ipScopeLabel(scope) || undefined}
+                          >
+                            {device.ip}
+                          </div>
+                        );
+                      })()}
                       <div className="muted" style={{ fontSize: 11 }}>
                         {device.latency_ms !== null ? (
                           <TuiTooltip {...explainLatency(device.latency_ms)} underline>

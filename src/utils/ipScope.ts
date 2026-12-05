@@ -1,0 +1,124 @@
+export type IpScope = "self" | "lan" | "external" | "none";
+
+function normalizeIpString(rawAddr: string): string {
+  let s = rawAddr.trim();
+  const zoneIdx = s.indexOf("%");
+  if (zoneIdx >= 0) {
+    s = s.slice(0, zoneIdx);
+  }
+  s = s.toLowerCase();
+  if (s.startsWith("::ffff:")) {
+    const mapped = s.slice(7);
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(mapped)) {
+      return mapped;
+    }
+  }
+  return s;
+}
+
+function parseIpv4(ip: string): [number, number, number, number] | null {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return null;
+  }
+  return [nums[0], nums[1], nums[2], nums[3]];
+}
+
+function parseIpv6FullGroups(ip: string): number[] | null {
+  if (!ip.includes(":")) return null;
+  const halves = ip.split("::");
+  if (halves.length > 2) return null;
+  const parsePart = (part: string) =>
+    part === "" ? [] : part.split(":").map((h) => parseInt(h, 16));
+  const left = parsePart(halves[0]);
+  const right = halves.length === 2 ? parsePart(halves[1]) : [];
+  if (
+    left.some((n) => Number.isNaN(n) || n < 0 || n > 0xffff) ||
+    right.some((n) => Number.isNaN(n) || n < 0 || n > 0xffff)
+  ) {
+    return null;
+  }
+  if (halves.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+export function classifyIpScope(
+  rawAddr: string | null | undefined,
+  selfIps: ReadonlySet<string>
+): IpScope {
+  if (!rawAddr) return "none";
+  const norm = normalizeIpString(rawAddr);
+  if (!norm || norm === "—" || norm === "*") return "none";
+
+  if (selfIps.has(norm)) return "self";
+
+  const v4 = parseIpv4(norm);
+  if (v4) {
+    const [a, b] = v4;
+    if (a === 127 || (a === 0 && b === 0 && v4[2] === 0 && v4[3] === 0)) {
+      return "self";
+    }
+    if (
+      a === 10 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      a >= 224
+    ) {
+      return "lan";
+    }
+    return "external";
+  }
+
+  const v6 = parseIpv6FullGroups(norm);
+  if (v6) {
+    const isZeroPrefix = v6.slice(0, 7).every((g) => g === 0);
+    if (isZeroPrefix && (v6[7] === 0 || v6[7] === 1)) {
+      return "self";
+    }
+    const g0 = v6[0];
+    if (
+      (g0 & 0xfe00) === 0xfc00 || // ULA fc00::/7
+      (g0 & 0xffc0) === 0xfe80 || // Link-local fe80::/10
+      (g0 & 0xff00) === 0xff00 // Multicast ff00::/8
+    ) {
+      return "lan";
+    }
+    return "external";
+  }
+
+  return "external";
+}
+
+export function ipScopeClass(scope: IpScope): string {
+  switch (scope) {
+    case "self":
+      return "ip-self";
+    case "lan":
+      return "ip-lan";
+    case "external":
+      return "ip-external";
+    default:
+      return "muted";
+  }
+}
+
+export function ipScopeLabel(scope: IpScope): string {
+  switch (scope) {
+    case "self":
+      return "This machine / loopback IP";
+    case "lan":
+      return "Local network (LAN / private) IP";
+    case "external":
+      return "External / Internet IP";
+    default:
+      return "";
+  }
+}

@@ -15,6 +15,7 @@ import {
   TrafficWindow,
 } from "../types/network";
 import { FIELD_EXPLANATIONS } from "../utils/explanations";
+import { classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
 import { formatBytes, formatRate } from "./TrafficChart";
 import { TuiTooltip } from "./TuiTooltip";
 
@@ -57,6 +58,30 @@ function formatEndpoint(addr: string | null, port: number | null): string {
   const a = addr ?? "*";
   const p = port ?? "*";
   return a.includes(":") ? `[${a}]:${p}` : `${a}:${p}`;
+}
+
+function ColoredEndpoint({
+  addr,
+  port,
+  selfIps,
+}: {
+  addr: string | null;
+  port: number | null;
+  selfIps: ReadonlySet<string>;
+}) {
+  if (!addr && port === null) {
+    return <span className="muted">—</span>;
+  }
+  const rawAddr = addr ?? "*";
+  const hostText = rawAddr.includes(":") ? `[${rawAddr}]` : rawAddr;
+  const scope = classifyIpScope(addr, selfIps);
+  const title = ipScopeLabel(scope);
+  return (
+    <span className="proc-col-nowrap" title={title || undefined}>
+      <span className={`ip-addr ${ipScopeClass(scope)}`}>{hostText}</span>
+      {port !== null && <span className="ip-port">:{port}</span>}
+    </span>
+  );
 }
 
 function abbreviatePathMiddle(fullPath: string, maxLen = 34): string {
@@ -460,6 +485,7 @@ interface ProcessTrafficViewProps {
   excludeLocal: boolean;
   onToggleExcludeLocal: () => void;
   devices: DeviceInfo[];
+  selfIps: ReadonlySet<string>;
   inspectorWidth: number;
   draggingSplit: boolean;
   onSplitterPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void;
@@ -475,6 +501,7 @@ export function ProcessTrafficView({
   excludeLocal,
   onToggleExcludeLocal,
   devices,
+  selfIps,
   inspectorWidth,
   draggingSplit,
   onSplitterPointerDown,
@@ -945,66 +972,80 @@ export function ProcessTrafficView({
                   No currently bound TCP or UDP sockets (historical traffic retained).
                 </div>
               ) : (
-                <div className="proc-conn-wrap">
-                  <table className="proc-conn-table">
-                    <thead>
-                      <tr>
-                        <th>PROTO</th>
-                        <th>STATE</th>
-                        <th>LOCAL</th>
-                        <th>REMOTE</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {selectedProc.connections.map((conn, idx) => {
-                        const lanMatch = conn.remote_addr
-                          ? lanByIp.get(conn.remote_addr)
-                          : undefined;
-                        return (
-                          <tr key={`${conn.protocol}-${conn.local_port}-${conn.remote_addr ?? "none"}-${conn.remote_port ?? 0}-${idx}`}>
-                            <td className="mono-strong proc-col-nowrap">{conn.protocol}</td>
-                            <td className="proc-col-nowrap">
-                              <span
-                                className={
-                                  conn.state === "ESTABLISHED"
-                                    ? "proc-state-est"
-                                    : conn.state === "LISTEN"
-                                      ? "proc-state-listen"
-                                      : "muted"
-                                }
-                              >
-                                {conn.state}
-                              </span>
-                            </td>
-                            <td className="proc-col-nowrap">
-                              {formatEndpoint(conn.local_addr, conn.local_port)}
-                            </td>
-                            <td>
-                              <div>
-                                <span className="proc-col-nowrap">
-                                  {formatEndpoint(conn.remote_addr, conn.remote_port)}
-                                </span>
-                                {lanMatch && (
-                                  <span className="proc-lan-tag">
-                                    [LAN: {lanMatch.display_name}]
-                                  </span>
-                                )}
-                              </div>
-                              {conn.remote_hostname && (
-                                <div
-                                  className="proc-remote-host"
-                                  title={conn.remote_hostname}
+                <>
+                  <div className="ip-legend">
+                    <span className="muted">IP SCOPE:</span>
+                    <span className="ip-self">■ SELF / LOOPBACK</span>
+                    <span className="ip-lan">■ LOCAL LAN</span>
+                    <span className="ip-external">■ EXTERNAL</span>
+                  </div>
+                  <div className="proc-conn-wrap">
+                    <table className="proc-conn-table">
+                      <thead>
+                        <tr>
+                          <th>PROTO</th>
+                          <th>STATE</th>
+                          <th>LOCAL</th>
+                          <th>REMOTE</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedProc.connections.map((conn, idx) => {
+                          const lanMatch = conn.remote_addr
+                            ? lanByIp.get(conn.remote_addr)
+                            : undefined;
+                          return (
+                            <tr key={`${conn.protocol}-${conn.local_port}-${conn.remote_addr ?? "none"}-${conn.remote_port ?? 0}-${idx}`}>
+                              <td className="mono-strong proc-col-nowrap">{conn.protocol}</td>
+                              <td className="proc-col-nowrap">
+                                <span
+                                  className={
+                                    conn.state === "ESTABLISHED"
+                                      ? "proc-state-est"
+                                      : conn.state === "LISTEN"
+                                        ? "proc-state-listen"
+                                        : "muted"
+                                  }
                                 >
-                                  {conn.remote_hostname}
+                                  {conn.state}
+                                </span>
+                              </td>
+                              <td className="proc-col-nowrap">
+                                <ColoredEndpoint
+                                  addr={conn.local_addr}
+                                  port={conn.local_port}
+                                  selfIps={selfIps}
+                                />
+                              </td>
+                              <td>
+                                <div>
+                                  <ColoredEndpoint
+                                    addr={conn.remote_addr}
+                                    port={conn.remote_port}
+                                    selfIps={selfIps}
+                                  />
+                                  {lanMatch && (
+                                    <span className="proc-lan-tag">
+                                      [LAN: {lanMatch.display_name}]
+                                    </span>
+                                  )}
                                 </div>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                                {conn.remote_hostname && (
+                                  <div
+                                    className="proc-remote-host"
+                                    title={conn.remote_hostname}
+                                  >
+                                    {conn.remote_hostname}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
           </div>

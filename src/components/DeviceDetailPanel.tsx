@@ -14,10 +14,12 @@ import {
   TRUST_EXPLANATIONS,
 } from "../utils/explanations";
 import { CategoryIcon, categoryIconTone, DEVICE_CATEGORIES } from "./CategoryIcon";
+import { classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
 import { TuiTooltip } from "./TuiTooltip";
 
 interface DeviceDetailPanelProps {
   device: DeviceInfo | null;
+  selfIps: ReadonlySet<string>;
   onUpdateMeta: (
     deviceId: string,
     trustStatus: TrustStatus,
@@ -102,6 +104,7 @@ function buildMdnsHttpUrl(ip: string, svc: MdnsService): string | null {
 
 export function DeviceDetailPanel({
   device,
+  selfIps,
   onUpdateMeta,
 }: DeviceDetailPanelProps) {
   const [customName, setCustomName] = useState("");
@@ -219,6 +222,11 @@ export function DeviceDetailPanel({
   };
 
   const detectedHost = getDetectedHostname(device);
+  const ipScope = device.is_local_host
+    ? "self"
+    : classifyIpScope(device.ip, selfIps);
+  const ipClass = `ip-addr ${ipScopeClass(ipScope)}`;
+  const ipTitle = ipScopeLabel(ipScope) || undefined;
 
   return (
     <aside className="pane">
@@ -245,7 +253,10 @@ export function DeviceDetailPanel({
               </div>
             </div>
             <div className="detail-subtitle">
-              {device.ip} · {device.mac ?? "NO_MAC"} ·{" "}
+              <span className={ipClass} title={ipTitle}>
+                {device.ip}
+              </span>{" "}
+              · {device.mac ?? "NO_MAC"} ·{" "}
               <TuiTooltip {...explainCategory(device.device_category)} underline>
                 <span>{device.device_category}</span>
               </TuiTooltip>
@@ -403,7 +414,9 @@ export function DeviceDetailPanel({
             >
               <span className="kv-key">IPv4</span>
             </TuiTooltip>
-            <span className="kv-val">{device.ip}</span>
+            <span className={`kv-val ${ipClass}`} title={ipTitle}>
+              {device.ip}
+            </span>
 
             <TuiTooltip
               {...explainMac(

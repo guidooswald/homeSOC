@@ -734,6 +734,17 @@ export function App() {
     [devices, selectedDeviceId]
   );
 
+  const selfIps = useMemo(() => {
+    const set = new Set<string>();
+    for (const iface of interfaces) {
+      if (iface.ip) set.add(iface.ip.trim().toLowerCase());
+    }
+    for (const d of devices) {
+      if (d.is_local_host && d.ip) set.add(d.ip.trim().toLowerCase());
+    }
+    return set;
+  }, [interfaces, devices]);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -973,6 +984,7 @@ export function App() {
           excludeLocal={procExcludeLocal}
           onToggleExcludeLocal={() => setProcExcludeLocal((prev) => !prev)}
           devices={devices}
+          selfIps={selfIps}
           inspectorWidth={procInspectorWidth}
           draggingSplit={draggingSplit}
           onSplitterPointerDown={handleSplitterPointerDown}
@@ -1015,6 +1027,7 @@ export function App() {
             sortDir={sortDir}
             onSortChange={handleSortSelect}
             onUpdateCategory={handleUpdateCategory}
+            selfIps={selfIps}
           />
 
           <div
@@ -1028,6 +1041,7 @@ export function App() {
 
           <DeviceDetailPanel
             device={selectedDevice}
+            selfIps={selfIps}
             onUpdateMeta={handleUpdateMeta}
           />
         </main>
