@@ -324,6 +324,44 @@ where
     };
     probe_notes.extend(intel_notes);
 
+    let (port_insights, port_notes) = if !cancel.load(Ordering::Relaxed) && !open_ports.is_empty()
+    {
+        on_progress(DeepInvestigationProgress {
+            device_id: req.device_id.clone(),
+            stage: "port_intel".to_string(),
+            message: format!(
+                "Analyzing {} open ports via IANA, Nmap & web lookup...",
+                open_ports.len()
+            ),
+            percent: 93,
+            ports_scanned,
+            total_ports: 65535,
+            open_ports_found: open_ports.len(),
+        });
+        crate::port_intel::analyze_open_ports(
+            &req,
+            &open_ports,
+            &http_fingerprints,
+            smb.as_ref(),
+            ws_discovery.as_ref(),
+            os_hint.as_deref(),
+            mac_lookup.as_ref(),
+        )
+        .await
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    probe_notes.extend(port_notes);
+
+    for p in &mut open_ports {
+        if p.service == "TCP Service" {
+            if let Some(ins) = port_insights.iter().find(|i| i.port == p.port && i.confidence >= 60)
+            {
+                p.service = ins.best_guess.clone();
+            }
+        }
+    }
+
     on_progress(DeepInvestigationProgress {
         device_id: req.device_id.clone(),
         stage: "synthesizing".to_string(),
@@ -411,6 +449,7 @@ where
         web_intel,
         hypotheses,
         suggested_category,
+        port_insights,
         findings,
         probe_notes,
     })
@@ -447,7 +486,7 @@ async fn deep_probe_single_port(ip: Ipv4Addr, port: u16) -> PortInfo {
         }
     }
 
-    let svc = if http_status.is_some() && service_name(port) == "unknown" {
+    let svc = if http_status.is_some() && service_name(port) == "TCP Service" {
         if tls.is_some() {
             "https-alt".to_string()
         } else {
@@ -1453,7 +1492,7 @@ async fn fetch_mac_lookup(
     })
 }
 
-async fn fetch_duckduckgo(client: &Client, query: &str) -> Vec<WebIntelItem> {
+pub(crate) async fn fetch_duckduckgo(client: &Client, query: &str) -> Vec<WebIntelItem> {
     let Ok(resp) = client
         .get("https://api.duckduckgo.com/")
         .query(&[
@@ -1526,7 +1565,7 @@ async fn fetch_duckduckgo(client: &Client, query: &str) -> Vec<WebIntelItem> {
     out
 }
 
-async fn fetch_wikipedia(client: &Client, query: &str) -> Vec<WebIntelItem> {
+pub(crate) async fn fetch_wikipedia(client: &Client, query: &str) -> Vec<WebIntelItem> {
     let Ok(resp) = client
         .get("https://en.wikipedia.org/w/api.php")
         .query(&[

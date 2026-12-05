@@ -387,6 +387,21 @@ pub struct DeviceHypothesis {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortInsight {
+    pub port: u16,
+    pub protocol: String,
+    pub best_guess: String,
+    pub likely_usage: String,
+    pub confidence: u8,
+    pub source: String,
+    pub iana_service: Option<String>,
+    pub iana_description: Option<String>,
+    pub nmap_service: Option<String>,
+    pub evidence: Vec<String>,
+    pub web_sources: Vec<WebIntelItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeepInvestigationResult {
     pub device_id: String,
     pub ip: String,
@@ -409,6 +424,8 @@ pub struct DeepInvestigationResult {
     pub web_intel: Vec<WebIntelItem>,
     pub hypotheses: Vec<DeviceHypothesis>,
     pub suggested_category: Option<String>,
+    #[serde(default)]
+    pub port_insights: Vec<PortInsight>,
     pub findings: Vec<SecurityFinding>,
     pub probe_notes: Vec<String>,
 }

@@ -339,6 +339,20 @@ export interface DeviceHypothesis {
   evidence: string[];
 }
 
+export interface PortInsight {
+  port: number;
+  protocol: string;
+  best_guess: string;
+  likely_usage: string;
+  confidence: number;
+  source: string;
+  iana_service: string | null;
+  iana_description: string | null;
+  nmap_service: string | null;
+  evidence: string[];
+  web_sources: WebIntelItem[];
+}
+
 export interface DeepInvestigationResult {
   device_id: string;
   ip: string;
@@ -361,6 +375,7 @@ export interface DeepInvestigationResult {
   web_intel: WebIntelItem[];
   hypotheses: DeviceHypothesis[];
   suggested_category: string | null;
+  port_insights?: PortInsight[];
   findings: SecurityFinding[];
   probe_notes: string[];
 }

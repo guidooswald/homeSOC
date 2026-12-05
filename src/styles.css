@@ -1854,3 +1854,45 @@ body,
     grid-template-rows: 1fr 1fr;
   }
 }
+
+.port-insight-card {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.port-insight-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.port-insight-usage {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.38;
+}
+
+.port-source-tag {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+}
+
+.conf-high {
+  color: var(--safe);
+}
+
+.conf-med {
+  color: var(--accent-bright);
+}
+
+.conf-low {
+  color: var(--text-muted);
+}

@@ -1,5 +1,6 @@
 pub mod investigator;
 pub mod models;
+pub mod port_intel;
 pub mod process_traffic;
 pub mod scanner;
 pub mod store;

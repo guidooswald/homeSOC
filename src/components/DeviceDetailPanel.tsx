@@ -401,6 +401,93 @@ export function DeviceDetailPanel({
               </div>
             )}
 
+            {(investigationResult.port_insights?.length ?? 0) > 0 && (
+              <div style={{ marginBottom: 10 }}>
+                <div className="dossier-subhead">
+                  OPEN_PORT_ANALYSIS ({investigationResult.port_insights?.length ?? 0})
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  {(investigationResult.port_insights ?? []).map((pi) => {
+                    const confClass =
+                      pi.confidence >= 80
+                        ? "conf-high"
+                        : pi.confidence >= 55
+                        ? "conf-med"
+                        : "conf-low";
+                    const sourceLabel = pi.source.toUpperCase();
+                    return (
+                      <div key={pi.port} className="port-insight-card">
+                        <div className="port-insight-head">
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              flexWrap: "wrap",
+                              gap: 6,
+                              minWidth: 0,
+                            }}
+                          >
+                            <span style={{ fontWeight: 700, color: "var(--accent-bright)" }}>
+                              {pi.protocol.toUpperCase()} :{pi.port}
+                            </span>
+                            <span style={{ fontWeight: 700, color: "var(--text-primary)" }}>
+                              {pi.best_guess}
+                            </span>
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                            <span className="port-source-tag">{sourceLabel}</span>
+                            <span className={`hypothesis-conf ${confClass}`}>
+                              {pi.confidence}%
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="port-insight-usage">{pi.likely_usage}</div>
+
+                        {(pi.iana_service || pi.nmap_service) && (
+                          <div className="muted" style={{ fontSize: 10.5, marginTop: 4 }}>
+                            {pi.iana_service
+                              ? `IANA: ${pi.iana_service}${
+                                  pi.iana_description ? ` — ${pi.iana_description}` : ""
+                                }`
+                              : ""}
+                            {pi.iana_service && pi.nmap_service ? " · " : ""}
+                            {pi.nmap_service ? `Nmap: ${pi.nmap_service}` : ""}
+                          </div>
+                        )}
+
+                        {(pi.evidence.length > 0 || pi.web_sources.length > 0) && (
+                          <div className="hypothesis-evidence">
+                            {pi.evidence.map((ev, eidx) => (
+                              <span key={`ev-${eidx}`} className="tag">
+                                {ev}
+                              </span>
+                            ))}
+                            {pi.web_sources.map((ws, widx) => {
+                              const safeUrl = sanitizeHttpUrl(ws.url);
+                              if (!safeUrl) return null;
+                              return (
+                                <a
+                                  key={`ws-${widx}`}
+                                  href={safeUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="btn btn-sm btn-link"
+                                  title={`${ws.source}: ${ws.title}`}
+                                >
+                                  [WEB: {ws.source} ↗]
+                                </a>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {investigationResult.mac_lookup && (
               <div style={{ marginBottom: 10 }}>
                 <div className="dossier-subhead">ONLINE_MAC_REGISTRY</div>
