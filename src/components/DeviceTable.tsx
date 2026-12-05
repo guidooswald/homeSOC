@@ -1,4 +1,4 @@
-import { RefObject } from "react";
+import { RefObject, useState } from "react";
 import { DeviceInfo, TrustStatus } from "../types/network";
 import {
   explainCategory,
@@ -10,6 +10,7 @@ import {
   getDetectedHostname,
   TRUST_EXPLANATIONS,
 } from "../utils/explanations";
+import { CategoryIcon, categoryIconTone, DEVICE_CATEGORIES } from "./CategoryIcon";
 import { TuiTooltip } from "./TuiTooltip";
 
 export type FilterKey =
@@ -37,6 +38,10 @@ interface DeviceTableProps {
   sortBy: SortKey;
   sortDir: SortDir;
   onSortChange: (sort: SortKey) => void;
+  onUpdateCategory: (
+    deviceId: string,
+    customCategory: string | null
+  ) => Promise<void>;
 }
 
 const TRUST_TOKEN: Record<TrustStatus, string> = {
@@ -60,7 +65,9 @@ export function DeviceTable({
   sortBy,
   sortDir,
   onSortChange,
+  onUpdateCategory,
 }: DeviceTableProps) {
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const sortArrow = (key: SortKey) =>
     sortBy === key ? (sortDir === "asc" ? " ▲" : " ▼") : "";
   return (
@@ -209,41 +216,97 @@ export function DeviceTable({
                     </td>
 
                     <td>
-                      <div style={{ fontWeight: 700 }}>
-                        {device.display_name}
-                        {detectedHost && (
-                          <span className="muted" style={{ fontWeight: 400 }}>
-                            {" "}
-                            ({detectedHost})
-                          </span>
-                        )}
-                      </div>
-                      <div
-                        style={{
-                          display: "flex",
-                          flexWrap: "wrap",
-                          gap: 3,
-                          marginTop: 2,
-                        }}
-                      >
+                      <div className="host-node-cell">
                         <TuiTooltip {...explainCategory(device.device_category)}>
-                          <span className="tag">{device.device_category}</span>
+                          <span
+                            className={`host-cat-badge ${categoryIconTone(device.device_category)}`}
+                          >
+                            <CategoryIcon category={device.device_category} size={15} />
+                          </span>
                         </TuiTooltip>
-                        {device.is_gateway && (
-                          <TuiTooltip {...FIELD_EXPLANATIONS.gwTag}>
-                            <span className="tag tag-accent">GW</span>
-                          </TuiTooltip>
-                        )}
-                        {device.is_local_host && (
-                          <TuiTooltip {...FIELD_EXPLANATIONS.localTag}>
-                            <span className="tag tag-accent">LOCAL</span>
-                          </TuiTooltip>
-                        )}
-                        {device.is_randomized_mac && (
-                          <TuiTooltip {...FIELD_EXPLANATIONS.laaTag}>
-                            <span className="tag tag-warn">LAA</span>
-                          </TuiTooltip>
-                        )}
+
+                        <div className="host-node-meta">
+                          <div style={{ fontWeight: 700 }}>
+                            {device.display_name}
+                            {detectedHost && (
+                              <span className="muted" style={{ fontWeight: 400 }}>
+                                {" "}
+                                ({detectedHost})
+                              </span>
+                            )}
+                          </div>
+                          <div className="host-node-tags">
+                            {editingCatId === device.id ? (
+                              <select
+                                className="select cat-inline-select"
+                                autoFocus
+                                value={device.custom_category ?? "__auto__"}
+                                onClick={(e) => e.stopPropagation()}
+                                onBlur={() => setEditingCatId(null)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Escape") {
+                                    e.stopPropagation();
+                                    setEditingCatId(null);
+                                  }
+                                }}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setEditingCatId(null);
+                                  void onUpdateCategory(
+                                    device.id,
+                                    val === "__auto__" ? null : val
+                                  );
+                                }}
+                              >
+                                <option value="__auto__">Auto-detected</option>
+                                {device.custom_category &&
+                                  !DEVICE_CATEGORIES.includes(device.custom_category) && (
+                                    <option value={device.custom_category}>
+                                      {device.custom_category}
+                                    </option>
+                                  )}
+                                {DEVICE_CATEGORIES.map((cat) => (
+                                  <option key={cat} value={cat}>
+                                    {cat}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <TuiTooltip
+                                title={explainCategory(device.device_category).title}
+                                body={explainCategory(device.device_category).body}
+                                note="Click to change or override this device category."
+                              >
+                                <button
+                                  type="button"
+                                  className={`tag cat-edit-pill ${device.custom_category ? "cat-custom-pill" : ""}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onSelect(device.id);
+                                    setEditingCatId(device.id);
+                                  }}
+                                >
+                                  {device.device_category} ✎
+                                </button>
+                              </TuiTooltip>
+                            )}
+                            {device.is_gateway && (
+                              <TuiTooltip {...FIELD_EXPLANATIONS.gwTag}>
+                                <span className="tag tag-accent">GW</span>
+                              </TuiTooltip>
+                            )}
+                            {device.is_local_host && (
+                              <TuiTooltip {...FIELD_EXPLANATIONS.localTag}>
+                                <span className="tag tag-accent">LOCAL</span>
+                              </TuiTooltip>
+                            )}
+                            {device.is_randomized_mac && (
+                              <TuiTooltip {...FIELD_EXPLANATIONS.laaTag}>
+                                <span className="tag tag-warn">LAA</span>
+                              </TuiTooltip>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     </td>
 

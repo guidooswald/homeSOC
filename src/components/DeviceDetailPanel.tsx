@@ -13,6 +13,7 @@ import {
   getDetectedHostname,
   TRUST_EXPLANATIONS,
 } from "../utils/explanations";
+import { CategoryIcon, categoryIconTone, DEVICE_CATEGORIES } from "./CategoryIcon";
 import { TuiTooltip } from "./TuiTooltip";
 
 interface DeviceDetailPanelProps {
@@ -21,6 +22,7 @@ interface DeviceDetailPanelProps {
     deviceId: string,
     trustStatus: TrustStatus,
     customName: string | null,
+    customCategory: string | null,
     notes: string | null
   ) => Promise<void>;
 }
@@ -103,15 +105,28 @@ export function DeviceDetailPanel({
   onUpdateMeta,
 }: DeviceDetailPanelProps) {
   const [customName, setCustomName] = useState("");
+  const [categoryChoice, setCategoryChoice] = useState<string>("__auto__");
+  const [customCategoryText, setCustomCategoryText] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
     setCustomName(device?.custom_name ?? "");
+    const existingCat = device?.custom_category ?? null;
+    if (!existingCat) {
+      setCategoryChoice("__auto__");
+      setCustomCategoryText("");
+    } else if (DEVICE_CATEGORIES.includes(existingCat)) {
+      setCategoryChoice(existingCat);
+      setCustomCategoryText("");
+    } else {
+      setCategoryChoice("__custom__");
+      setCustomCategoryText(existingCat);
+    }
     setNotes(device?.notes ?? "");
     setSavedNotice(false);
-  }, [device?.id, device?.custom_name, device?.notes]);
+  }, [device?.id, device?.custom_name, device?.custom_category, device?.notes]);
 
   if (!device) {
     return (
@@ -139,6 +154,12 @@ export function DeviceDetailPanel({
     setTimeout(() => setSavedNotice(false), 1800);
   };
 
+  const resolvedCategoryValue = (): string | null => {
+    if (categoryChoice === "__auto__") return null;
+    if (categoryChoice === "__custom__") return customCategoryText.trim() || null;
+    return categoryChoice;
+  };
+
   const handleTrustClick = async (status: TrustStatus) => {
     setSaving(true);
     try {
@@ -146,6 +167,28 @@ export function DeviceDetailPanel({
         device.id,
         status,
         customName.trim() || null,
+        resolvedCategoryValue(),
+        notes.trim() || null
+      );
+      flashSaved();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCategorySelectChange = async (val: string) => {
+    setCategoryChoice(val);
+    if (val === "__custom__") {
+      return;
+    }
+    const nextCat = val === "__auto__" ? null : val;
+    setSaving(true);
+    try {
+      await onUpdateMeta(
+        device.id,
+        device.trust_status,
+        customName.trim() || null,
+        nextCat,
         notes.trim() || null
       );
       flashSaved();
@@ -156,17 +199,19 @@ export function DeviceDetailPanel({
 
   const handleSaveText = async (onlyIfChanged = false) => {
     const nextName = customName.trim() || null;
+    const nextCat = resolvedCategoryValue();
     const nextNotes = notes.trim() || null;
     if (
       onlyIfChanged &&
       nextName === (device.custom_name ?? null) &&
+      nextCat === (device.custom_category ?? null) &&
       nextNotes === (device.notes ?? null)
     ) {
       return;
     }
     setSaving(true);
     try {
-      await onUpdateMeta(device.id, device.trust_status, nextName, nextNotes);
+      await onUpdateMeta(device.id, device.trust_status, nextName, nextCat, nextNotes);
       flashSaved();
     } finally {
       setSaving(false);
@@ -185,14 +230,19 @@ export function DeviceDetailPanel({
       <div className="detail-scroll">
         <div className="detail-header">
           <div>
-            <div className="detail-title">
-              {device.display_name}
-              {detectedHost && (
-                <span className="muted" style={{ fontWeight: 400 }}>
-                  {" "}
-                  ({detectedHost})
-                </span>
-              )}
+            <div className="detail-title-row">
+              <span className={`host-cat-badge ${categoryIconTone(device.device_category)}`}>
+                <CategoryIcon category={device.device_category} size={15} />
+              </span>
+              <div className="detail-title">
+                {device.display_name}
+                {detectedHost && (
+                  <span className="muted" style={{ fontWeight: 400 }}>
+                    {" "}
+                    ({detectedHost})
+                  </span>
+                )}
+              </div>
             </div>
             <div className="detail-subtitle">
               {device.ip} · {device.mac ?? "NO_MAC"} ·{" "}
@@ -247,6 +297,44 @@ export function DeviceDetailPanel({
                 onChange={(e) => setCustomName(e.target.value)}
                 onBlur={() => void handleSaveText(true)}
               />
+            </div>
+
+            <div className="tui-field-row">
+              <TuiTooltip {...FIELD_EXPLANATIONS.categoryField} underline>
+                <span className="tui-field-label">CLASS&gt;</span>
+              </TuiTooltip>
+              <div className="cat-detail-stack">
+                <select
+                  className="select cat-detail-select"
+                  value={categoryChoice}
+                  disabled={saving}
+                  onChange={(e) => void handleCategorySelectChange(e.target.value)}
+                >
+                  <option value="__auto__">
+                    Auto-detected ({device.custom_category ? "reset" : device.device_category})
+                  </option>
+                  {DEVICE_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                  <option value="__custom__">Custom...</option>
+                </select>
+                {categoryChoice === "__custom__" && (
+                  <input
+                    className="input"
+                    placeholder="Custom category (e.g. Solar Inverter)"
+                    value={customCategoryText}
+                    onChange={(e) => setCustomCategoryText(e.target.value)}
+                    onBlur={() => void handleSaveText(true)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        void handleSaveText(false);
+                      }
+                    }}
+                  />
+                )}
+              </div>
             </div>
 
             <div className="tui-field-row">

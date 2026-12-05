@@ -53,6 +53,7 @@ fn record_from_object(fallback_id: Option<&str>, obj: &serde_json::Map<String, V
     let id = normalize_id(&raw_id);
     let trust_status = parse_trust_status(obj.get("trust_status")).unwrap_or(TrustStatus::Unknown);
     let custom_name = opt_non_empty(obj.get("custom_name"));
+    let custom_category = opt_non_empty(obj.get("custom_category"));
     let notes = opt_non_empty(obj.get("notes"));
     let first_seen = opt_non_empty(obj.get("first_seen")).unwrap_or_else(|| now.to_string());
     let last_seen = opt_non_empty(obj.get("last_seen")).unwrap_or_else(|| now.to_string());
@@ -69,6 +70,7 @@ fn record_from_object(fallback_id: Option<&str>, obj: &serde_json::Map<String, V
         id,
         trust_status,
         custom_name,
+        custom_category,
         notes,
         first_seen,
         last_seen,
@@ -134,6 +136,7 @@ impl InventoryStore {
                 id: key,
                 trust_status: update.trust_status,
                 custom_name: None,
+                custom_category: None,
                 notes: None,
                 first_seen: now.to_string(),
                 last_seen: now.to_string(),
@@ -145,6 +148,11 @@ impl InventoryStore {
         entry.trust_status = update.trust_status;
         entry.custom_name = update
             .custom_name
+            .as_ref()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        entry.custom_category = update
+            .custom_category
             .as_ref()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
@@ -194,6 +202,7 @@ impl InventoryStore {
                     if let Some(rec_obj) = val.as_object() {
                         if rec_obj.contains_key("trust_status")
                             || rec_obj.contains_key("custom_name")
+                            || rec_obj.contains_key("custom_category")
                             || rec_obj.contains_key("notes")
                             || rec_obj.contains_key("last_ip")
                             || rec_obj.contains_key("last_mac")
@@ -220,6 +229,7 @@ impl InventoryStore {
             if let Some(existing) = self.records.get_mut(&incoming.id) {
                 existing.trust_status = incoming.trust_status;
                 existing.custom_name = incoming.custom_name.clone();
+                existing.custom_category = incoming.custom_category.clone();
                 existing.notes = incoming.notes.clone();
 
                 if incoming.first_seen < existing.first_seen || existing.first_seen.is_empty() {
@@ -317,6 +327,10 @@ impl InventoryStore {
             if let Some(rec) = store.get(&device.id).or_else(|| store.get(&norm_id)) {
                 device.trust_status = rec.trust_status;
                 device.custom_name = rec.custom_name.clone();
+                device.custom_category = rec.custom_category.clone();
+                if let Some(ref custom_cat) = rec.custom_category {
+                    device.device_category = custom_cat.clone();
+                }
                 device.notes = rec.notes.clone();
                 if !rec.first_seen.trim().is_empty() {
                     device.first_seen = rec.first_seen.clone();
@@ -364,6 +378,7 @@ mod tests {
                         device_id: "00:11:32:a1:60:21".to_string(),
                         trust_status: TrustStatus::Safe,
                         custom_name: Some("Main Synology NAS".to_string()),
+                        custom_category: Some("NAS / Storage".to_string()),
                         notes: Some("Rack cabinet".to_string()),
                     },
                     "2026-12-04T10:00:00Z",
@@ -375,6 +390,7 @@ mod tests {
         let rec = reloaded.get("00:11:32:A1:60:21").expect("record persisted");
         assert_eq!(rec.trust_status, TrustStatus::Safe);
         assert_eq!(rec.custom_name.as_deref(), Some("Main Synology NAS"));
+        assert_eq!(rec.custom_category.as_deref(), Some("NAS / Storage"));
         assert_eq!(rec.notes.as_deref(), Some("Rack cabinet"));
 
         let _ = fs::remove_dir_all(&dir);
@@ -392,6 +408,7 @@ mod tests {
                     device_id: "AA:BB:CC:DD:EE:01".to_string(),
                     trust_status: TrustStatus::Unknown,
                     custom_name: None,
+                    custom_category: None,
                     notes: None,
                 },
                 "2026-12-01T00:00:00Z",
@@ -516,6 +533,7 @@ mod tests {
                 findings: vec![],
                 trust_status: TrustStatus::Unknown,
                 custom_name: None,
+                custom_category: None,
                 notes: None,
                 first_seen: "2026-12-04T10:00:00Z".to_string(),
                 last_seen: "2026-12-04T10:00:10Z".to_string(),
@@ -532,6 +550,7 @@ mod tests {
                     device_id: "00:11:32:A1:60:21".to_string(),
                     trust_status: TrustStatus::Safe,
                     custom_name: Some("Home Synology".to_string()),
+                    custom_category: Some("Media / TV".to_string()),
                     notes: Some("Primary NAS".to_string()),
                 },
                 "2026-12-04T10:05:00Z",
@@ -545,6 +564,8 @@ mod tests {
         let d = &loaded.devices[0];
         assert_eq!(d.trust_status, TrustStatus::Safe);
         assert_eq!(d.custom_name.as_deref(), Some("Home Synology"));
+        assert_eq!(d.custom_category.as_deref(), Some("Media / TV"));
+        assert_eq!(d.device_category, "Media / TV");
         assert_eq!(d.notes.as_deref(), Some("Primary NAS"));
         assert_eq!(d.display_name, "Home Synology");
 

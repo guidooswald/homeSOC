@@ -542,6 +542,7 @@ where
                 }
             });
         let custom_name = existing.as_ref().and_then(|r| r.custom_name.clone());
+        let custom_category = existing.as_ref().and_then(|r| r.custom_category.clone());
         let notes = existing.as_ref().and_then(|r| r.notes.clone());
         let first_seen = existing
             .as_ref()
@@ -558,7 +559,7 @@ where
             &ip_str,
         );
 
-        let device_category = infer_device_category(
+        let inferred_category = infer_device_category(
             raw.is_gateway,
             raw.vendor.as_deref(),
             raw.os_hint.as_deref(),
@@ -568,6 +569,7 @@ where
             raw.upnp.as_ref(),
             raw.netbios.as_ref(),
         );
+        let device_category = custom_category.clone().unwrap_or(inferred_category);
 
         let findings = build_findings(
             raw.is_gateway,
@@ -580,6 +582,7 @@ where
             id: id.clone(),
             trust_status,
             custom_name: custom_name.clone(),
+            custom_category: custom_category.clone(),
             notes: notes.clone(),
             first_seen: first_seen.clone(),
             last_seen: now.clone(),
@@ -611,6 +614,7 @@ where
             findings,
             trust_status,
             custom_name,
+            custom_category,
             notes,
             first_seen,
             last_seen: now.clone(),

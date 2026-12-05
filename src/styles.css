@@ -1574,6 +1574,102 @@ body,
   word-break: break-word;
 }
 
+/* Host Category Icons & Inline Category Editor */
+.host-node-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.host-cat-badge {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-root);
+  border: 1px solid var(--border-strong);
+}
+
+.cat-tone-accent {
+  color: var(--accent-bright);
+  border-color: rgba(229, 159, 60, 0.5);
+  background: var(--accent-dim);
+}
+
+.cat-tone-safe {
+  color: var(--safe);
+  border-color: rgba(124, 179, 105, 0.45);
+  background: var(--safe-dim);
+}
+
+.cat-tone-warn {
+  color: var(--warn);
+  border-color: rgba(224, 142, 54, 0.5);
+  background: var(--warn-dim);
+}
+
+.cat-tone-primary {
+  color: var(--text-primary);
+}
+
+.cat-tone-muted {
+  color: var(--text-muted);
+}
+
+.host-node-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.host-node-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.cat-edit-pill {
+  font-family: var(--mono);
+  cursor: pointer;
+}
+
+.cat-edit-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent-bright);
+}
+
+.cat-custom-pill {
+  border-color: rgba(229, 159, 60, 0.55);
+  color: var(--accent-bright);
+}
+
+.cat-inline-select {
+  height: 19px;
+  font-size: 10.5px;
+  padding: 0 4px;
+}
+
+.detail-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cat-detail-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cat-detail-select {
+  width: 100%;
+  height: 26px;
+  font-size: 11.5px;
+}
+
 @media (max-width: 1180px) {
   .proc-mux-grid {
     grid-template-columns: 1fr !important;

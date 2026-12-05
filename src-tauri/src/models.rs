@@ -138,6 +138,8 @@ pub struct DeviceInfo {
     pub findings: Vec<SecurityFinding>,
     pub trust_status: TrustStatus,
     pub custom_name: Option<String>,
+    #[serde(default)]
+    pub custom_category: Option<String>,
     pub notes: Option<String>,
     pub first_seen: String,
     pub last_seen: String,
@@ -158,6 +160,8 @@ pub struct DeviceMetaUpdate {
     pub device_id: String,
     pub trust_status: TrustStatus,
     pub custom_name: Option<String>,
+    #[serde(default)]
+    pub custom_category: Option<String>,
     pub notes: Option<String>,
 }
 
@@ -166,6 +170,8 @@ pub struct StoredDeviceRecord {
     pub id: String,
     pub trust_status: TrustStatus,
     pub custom_name: Option<String>,
+    #[serde(default)]
+    pub custom_category: Option<String>,
     pub notes: Option<String>,
     pub first_seen: String,
     pub last_seen: String,

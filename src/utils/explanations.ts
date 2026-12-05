@@ -90,6 +90,14 @@ const CATEGORY_MAP: Record<string, Explanation> = {
     title: "CATEGORY :: MOBILE / RANDOMIZED",
     body: "Likely a phone, tablet, or laptop using Wi-Fi MAC randomization (Locally Administered Address bit set).",
   },
+  "Gaming / Console": {
+    title: "CATEGORY :: GAMING / CONSOLE",
+    body: "Gaming console, handheld, or dedicated gaming station assigned manually or inferred by the operator.",
+  },
+  "VM / Container": {
+    title: "CATEGORY :: VM / CONTAINER",
+    body: "Virtual machine, Hyper-V guest, Docker container, or hypervisor endpoint.",
+  },
   "Saved Inventory": {
     title: "CATEGORY :: SAVED INVENTORY",
     body: "Loaded from your local inventory.json backup rather than an active live scan; run [EXEC_SCAN] to check if online.",
@@ -606,6 +614,10 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
   aliasField: {
     title: "OPERATOR ALIAS",
     body: "Friendly custom name for this device. Auto-saves to local inventory.json when you leave the field and overrides auto-detected names.",
+  },
+  categoryField: {
+    title: "DEVICE CATEGORY OVERRIDE",
+    body: "Override the auto-detected device class with a preset or custom category. Saved locally in inventory.json and preserved across future scans.",
   },
   notesField: {
     title: "OPERATOR NOTES",

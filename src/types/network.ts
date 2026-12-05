@@ -115,6 +115,7 @@ export interface DeviceInfo {
   findings: SecurityFinding[];
   trust_status: TrustStatus;
   custom_name: string | null;
+  custom_category?: string | null;
   notes: string | null;
   first_seen: string;
   last_seen: string;
@@ -133,6 +134,7 @@ export interface DeviceMetaUpdate {
   device_id: string;
   trust_status: TrustStatus;
   custom_name: string | null;
+  custom_category?: string | null;
   notes: string | null;
 }
 
@@ -140,6 +142,7 @@ export interface StoredDeviceRecord {
   id: string;
   trust_status: TrustStatus;
   custom_name: string | null;
+  custom_category?: string | null;
   notes: string | null;
   first_seen: string;
   last_seen: string;

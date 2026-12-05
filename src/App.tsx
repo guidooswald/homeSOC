@@ -80,7 +80,9 @@ function applyMetaToDevice(
   d: DeviceInfo,
   trustStatus: TrustStatus,
   customName: string | null,
-  notes: string | null
+  customCategory: string | null,
+  notes: string | null,
+  detectedFallback?: string
 ): DeviceInfo {
   const nextDisplay =
     customName ||
@@ -109,6 +111,8 @@ function applyMetaToDevice(
     ...d,
     trust_status: trustStatus,
     custom_name: customName,
+    custom_category: customCategory,
+    device_category: customCategory || detectedFallback || d.device_category,
     notes,
     display_name: nextDisplay,
     findings: filteredFindings,
@@ -129,7 +133,7 @@ function deviceFromStoredRecord(rec: StoredDeviceRecord): DeviceInfo {
       is_local_host: false,
       hostname: null,
       display_name: display,
-      device_category: "Saved Inventory",
+      device_category: rec.custom_category || "Saved Inventory",
       os_hint: null,
       latency_ms: null,
       ttl: null,
@@ -141,6 +145,7 @@ function deviceFromStoredRecord(rec: StoredDeviceRecord): DeviceInfo {
       findings: [],
       trust_status: rec.trust_status,
       custom_name: rec.custom_name,
+      custom_category: rec.custom_category ?? null,
       notes: rec.notes,
       first_seen: rec.first_seen,
       last_seen: rec.last_seen,
@@ -148,6 +153,7 @@ function deviceFromStoredRecord(rec: StoredDeviceRecord): DeviceInfo {
     },
     rec.trust_status,
     rec.custom_name,
+    rec.custom_category ?? null,
     rec.notes
   );
 }
@@ -179,6 +185,7 @@ export function App() {
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const detectedCategoriesRef = useRef<Map<string, string>>(new Map());
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<FilterKey>("all");
@@ -458,6 +465,11 @@ export function App() {
         await refreshInventoryInfo();
 
         if (lastScan && lastScan.devices.length > 0) {
+          for (const d of lastScan.devices) {
+            if (!d.custom_category) {
+              detectedCategoriesRef.current.set(d.id, d.device_category);
+            }
+          }
           setScanResult(lastScan);
           setDevices(lastScan.devices);
           setSelectedDeviceId((prev) =>
@@ -561,6 +573,11 @@ export function App() {
 
     try {
       const result = await startScan(request);
+      for (const d of result.devices) {
+        if (!d.custom_category) {
+          detectedCategoriesRef.current.set(d.id, d.device_category);
+        }
+      }
       setScanResult(result);
       setDevices(result.devices);
       if (
@@ -592,21 +609,52 @@ export function App() {
     deviceId: string,
     trustStatus: TrustStatus,
     customName: string | null,
+    customCategory: string | null,
     notes: string | null
   ) => {
     await updateDeviceMeta({
       device_id: deviceId,
       trust_status: trustStatus,
       custom_name: customName,
+      custom_category: customCategory,
       notes,
     });
 
     setDevices((prev) =>
-      prev.map((d) =>
-        d.id === deviceId ? applyMetaToDevice(d, trustStatus, customName, notes) : d
-      )
+      prev.map((d) => {
+        if (d.id !== deviceId) return d;
+        const detectedFallback =
+          detectedCategoriesRef.current.get(d.id) ??
+          (!d.custom_category ? d.device_category : "Unknown");
+        if (!d.custom_category) {
+          detectedCategoriesRef.current.set(d.id, d.device_category);
+        }
+        return applyMetaToDevice(
+          d,
+          trustStatus,
+          customName,
+          customCategory,
+          notes,
+          detectedFallback
+        );
+      })
     );
     await refreshInventoryInfo();
+  };
+
+  const handleUpdateCategory = async (
+    deviceId: string,
+    customCategory: string | null
+  ) => {
+    const target = devices.find((d) => d.id === deviceId);
+    if (!target) return;
+    await handleUpdateMeta(
+      deviceId,
+      target.trust_status,
+      target.custom_name ?? null,
+      customCategory,
+      target.notes ?? null
+    );
   };
 
   const filteredDevices = useMemo(() => {
@@ -815,7 +863,15 @@ export function App() {
           prev.map((d) => {
             const rec = byId.get(d.id.toUpperCase());
             if (!rec) return d;
-            return applyMetaToDevice(d, rec.trust_status, rec.custom_name, rec.notes);
+            const fallback = detectedCategoriesRef.current.get(d.id) ?? d.device_category;
+            return applyMetaToDevice(
+              d,
+              rec.trust_status,
+              rec.custom_name,
+              rec.custom_category ?? null,
+              rec.notes,
+              fallback
+            );
           })
         );
       } else {
@@ -833,8 +889,18 @@ export function App() {
           const hydrated = importedScanDevices.map((d) => {
             const rec = byId.get(d.id.toUpperCase());
             const base = { ...d, online: false };
+            if (!d.custom_category) {
+              detectedCategoriesRef.current.set(d.id, d.device_category);
+            }
             return rec
-              ? applyMetaToDevice(base, rec.trust_status, rec.custom_name, rec.notes)
+              ? applyMetaToDevice(
+                  base,
+                  rec.trust_status,
+                  rec.custom_name,
+                  rec.custom_category ?? null,
+                  rec.notes,
+                  d.device_category
+                )
               : base;
           });
           setDevices(hydrated);
@@ -948,6 +1014,7 @@ export function App() {
             sortBy={sortBy}
             sortDir={sortDir}
             onSortChange={handleSortSelect}
+            onUpdateCategory={handleUpdateCategory}
           />
 
           <div
