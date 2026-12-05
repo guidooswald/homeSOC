@@ -21,7 +21,9 @@ use crate::models::{
     InventoryInfo, NetworkInterface, ProcessTrafficSnapshot, ScanRequest, ScanResult,
     StoredDeviceRecord, TrafficSnapshot,
 };
-use crate::process_traffic::{start_process_traffic_monitor, ProcessTrafficMonitor};
+use crate::process_traffic::{
+    start_process_traffic_monitor, ProcessTrafficMonitor, TrafficFilterMode,
+};
 use crate::store::InventoryStore;
 use crate::traffic::{start_background_sampler, TrafficMonitor};
 
@@ -152,11 +154,11 @@ async fn get_traffic_history(
 async fn get_process_traffic(
     state: State<'_, AppState>,
     window_secs: u64,
+    traffic_filter: Option<String>,
     exclude_local: Option<bool>,
 ) -> Result<ProcessTrafficSnapshot, String> {
-    Ok(state
-        .process_traffic
-        .snapshot(window_secs, exclude_local.unwrap_or(false)))
+    let mode = TrafficFilterMode::from_str_opt(traffic_filter.as_deref(), exclude_local);
+    Ok(state.process_traffic.snapshot(window_secs, mode))
 }
 
 #[tauri::command]

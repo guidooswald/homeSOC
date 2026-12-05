@@ -270,6 +270,8 @@ export interface ProcessTrafficSnapshot {
   processes: ProcessTrafficInfo[];
 }
 
+export type ProcTrafficFilter = "none" | "localhost" | "intranet";
+
 export interface DeepInvestigationRequest {
   device_id: string;
   ip: string;

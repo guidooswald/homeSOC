@@ -25,7 +25,9 @@ use homesoc_lib::models::{
     ProcessTrafficSnapshot, ScanProgress, ScanRequest, ScanResult, StoredDeviceRecord,
     TrafficSnapshot,
 };
-use homesoc_lib::process_traffic::{start_process_traffic_monitor, ProcessTrafficMonitor};
+use homesoc_lib::process_traffic::{
+    start_process_traffic_monitor, ProcessTrafficMonitor, TrafficFilterMode,
+};
 use homesoc_lib::scanner;
 use homesoc_lib::store::InventoryStore;
 use homesoc_lib::traffic::{start_background_sampler, TrafficMonitor};
@@ -236,6 +238,7 @@ async fn get_traffic_handler(
 #[derive(Deserialize)]
 struct ProcessTrafficQuery {
     window: Option<u64>,
+    traffic_filter: Option<String>,
     exclude_local: Option<bool>,
 }
 
@@ -244,8 +247,11 @@ async fn get_process_traffic_handler(
     Query(query): Query<ProcessTrafficQuery>,
 ) -> Json<ProcessTrafficSnapshot> {
     let window_secs = query.window.unwrap_or(300);
-    let exclude_local = query.exclude_local.unwrap_or(false);
-    Json(state.process_traffic.snapshot(window_secs, exclude_local))
+    let mode = TrafficFilterMode::from_str_opt(
+        query.traffic_filter.as_deref(),
+        query.exclude_local,
+    );
+    Json(state.process_traffic.snapshot(window_secs, mode))
 }
 
 #[derive(Deserialize)]

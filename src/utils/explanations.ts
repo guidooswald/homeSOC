@@ -701,7 +701,7 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
   },
   hotkeyLegend: {
     title: "TERMINAL KEYBOARD SHORTCUTS",
-    body: "P switches LAN/Processes · J/K or Arrow keys move row selection · / focuses grep · 1-8 (LAN) or 1-4 (Processes) switch filters · L toggles NO_LOCAL (Processes) · B toggles rail (LAN) · T toggles traffic chart · R reloads/refreshes · Esc clears.",
+    body: "P switches LAN/Processes · J/K or Arrow keys move row selection · / focuses grep · 1-8 (LAN) or 1-4 (Processes) switch filters · L cycles traffic scope ALL_IP/NO_LOC/NO_LAN (Processes) · B toggles rail (LAN) · T toggles traffic chart · R reloads/refreshes · Esc clears.",
   },
   liveTraffic: {
     title: "LIVE NETWORK TRAFFIC MONITOR",
@@ -757,9 +757,9 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     body: "Current open TCP connections (ESTABLISHED / LISTEN / other states) and bound UDP endpoints owned by this PID.",
   },
   procExcludeLocal: {
-    title: "FILTER INTERNAL / LOCAL TRAFFIC",
-    body: "Exclude loopback (127.0.0.0/8, ::1) and traffic/sockets targeting this machine's own local IP addresses (e.g. local dev servers, HomeSOC Web UI polling, localhost IPC).",
-    note: "Applies retroactively across the buffered history charts, 5m totals, and socket list.",
+    title: "TRAFFIC SCOPE FILTER [L]",
+    body: "Switch between ALL_IP (filter nothing), NO_LOC (hide loopback 127.0.0.0/8, ::1 & this host's IPs), and NO_LAN (hide localhost plus all private/intranet 10/8, 172.16/12, 192.168/16, link-local & ULA traffic — external internet only).",
+    note: "Shortcut L cycles modes and applies retroactively across history sparklines, 5m totals, and socket lists.",
   },
   deepInvestigate: {
     title: "DEEP HOST INVESTIGATION",

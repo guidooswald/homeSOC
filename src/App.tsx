@@ -33,6 +33,7 @@ import {
   NetworkInterface,
   PortInfo,
   ProcessTrafficSnapshot,
+  ProcTrafficFilter,
   ScanProfile,
   ScanProgress,
   ScanRequest,
@@ -336,11 +337,18 @@ export function App() {
 
   const [activeView, setActiveView] = useState<ActiveView>("lan");
   const [processWindow, setProcessWindow] = useState<TrafficWindow>(300);
-  const [procExcludeLocal, setProcExcludeLocal] = useState<boolean>(() => {
+  const [procTrafficFilter, setProcTrafficFilter] = useState<ProcTrafficFilter>(() => {
     try {
-      return localStorage.getItem("homesoc.ui.procExcludeLocal") === "true";
+      const saved = localStorage.getItem("homesoc.ui.procTrafficFilter");
+      if (saved === "none" || saved === "localhost" || saved === "intranet") {
+        return saved;
+      }
+      if (localStorage.getItem("homesoc.ui.procExcludeLocal") === "true") {
+        return "localhost";
+      }
+      return "none";
     } catch {
-      return false;
+      return "none";
     }
   });
   const [processSnapshot, setProcessSnapshot] = useState<ProcessTrafficSnapshot | null>(null);
@@ -451,21 +459,21 @@ export function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem("homesoc.ui.procExcludeLocal", String(procExcludeLocal));
+      localStorage.setItem("homesoc.ui.procTrafficFilter", procTrafficFilter);
     } catch {
       // Ignore storage errors
     }
-  }, [procExcludeLocal]);
+  }, [procTrafficFilter]);
 
   const refreshProcessTraffic = useCallback(async () => {
     try {
-      const snap = await getProcessTraffic(processWindow, procExcludeLocal);
+      const snap = await getProcessTraffic(processWindow, procTrafficFilter);
       setProcessSnapshot(snap);
       setProcessError(null);
     } catch (err) {
       setProcessError(err instanceof Error ? err.message : String(err));
     }
-  }, [processWindow, procExcludeLocal]);
+  }, [processWindow, procTrafficFilter]);
 
   useEffect(() => {
     void refreshProcessTraffic();
@@ -1199,8 +1207,8 @@ export function App() {
           error={processError}
           windowSecs={processWindow}
           onWindowChange={setProcessWindow}
-          excludeLocal={procExcludeLocal}
-          onToggleExcludeLocal={() => setProcExcludeLocal((prev) => !prev)}
+          trafficFilter={procTrafficFilter}
+          onTrafficFilterChange={setProcTrafficFilter}
           onRefresh={() => void refreshProcessTraffic()}
           devices={devices}
           selfIps={selfIps}
@@ -1318,7 +1326,7 @@ export function App() {
         <TuiTooltip {...FIELD_EXPLANATIONS.hotkeyLegend}>
           <div className="tui-status-right">
             {activeView === "processes"
-              ? "P LAN · J/K NAV · / GREP · 1-4 FILTER · L NO_LOCAL · T TRAFFIC · R REFRESH · ESC CLR"
+              ? "P LAN · J/K NAV · / GREP · 1-4 FILTER · L SCOPE · T TRAFFIC · R REFRESH · ESC CLR"
               : "P PROCS · J/K NAV · / GREP · 1-8 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR"}
           </div>
         </TuiTooltip>

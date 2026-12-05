@@ -12,6 +12,7 @@ import {
   ProcessTrafficInfo,
   ProcessTrafficSample,
   ProcessTrafficSnapshot,
+  ProcTrafficFilter,
   TrafficWindow,
 } from "../types/network";
 import { FIELD_EXPLANATIONS } from "../utils/explanations";
@@ -482,8 +483,8 @@ interface ProcessTrafficViewProps {
   error: string | null;
   windowSecs: TrafficWindow;
   onWindowChange: (win: TrafficWindow) => void;
-  excludeLocal: boolean;
-  onToggleExcludeLocal: () => void;
+  trafficFilter: ProcTrafficFilter;
+  onTrafficFilterChange: (mode: ProcTrafficFilter) => void;
   onRefresh: () => void;
   devices: DeviceInfo[];
   selfIps: ReadonlySet<string>;
@@ -499,8 +500,8 @@ export function ProcessTrafficView({
   error,
   windowSecs,
   onWindowChange,
-  excludeLocal,
-  onToggleExcludeLocal,
+  trafficFilter,
+  onTrafficFilterChange,
   onRefresh,
   devices,
   selfIps,
@@ -656,7 +657,13 @@ export function ProcessTrafficView({
 
       if (e.key.toLowerCase() === "l") {
         e.preventDefault();
-        onToggleExcludeLocal();
+        const nextMode: ProcTrafficFilter =
+          trafficFilter === "none"
+            ? "localhost"
+            : trafficFilter === "localhost"
+              ? "intranet"
+              : "none";
+        onTrafficFilterChange(nextMode);
         return;
       }
 
@@ -696,7 +703,7 @@ export function ProcessTrafficView({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [filteredProcs, selectedProc, selectedPid, search, onToggleExcludeLocal, onRefresh]);
+  }, [filteredProcs, selectedProc, selectedPid, search, trafficFilter, onTrafficFilterChange, onRefresh]);
 
   const is404 = Boolean(error && /404/.test(error));
 
@@ -726,14 +733,26 @@ export function ProcessTrafficView({
 
           <div className="traffic-controls">
             <TuiTooltip {...FIELD_EXPLANATIONS.procExcludeLocal}>
-              <button
-                type="button"
-                className={`pane-toggle-btn ${excludeLocal ? "pane-toggle-active" : ""}`}
-                onClick={onToggleExcludeLocal}
-                aria-pressed={excludeLocal}
-              >
-                [NO_LOCAL: {excludeLocal ? "ON" : "OFF"}]
-              </button>
+              <div className="traffic-win-group" role="group" aria-label="Traffic scope filter">
+                {(
+                  [
+                    ["none", "ALL_IP", "Filter nothing (show all traffic)"],
+                    ["localhost", "NO_LOC", "Filter localhost (loopback & local NIC IPs)"],
+                    ["intranet", "NO_LAN", "Filter all intranet & localhost (external internet only)"],
+                  ] as [ProcTrafficFilter, string, string][]
+                ).map(([mode, label, title]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    title={title}
+                    className={`traffic-win-btn ${trafficFilter === mode ? "active" : ""}`}
+                    onClick={() => onTrafficFilterChange(mode)}
+                    aria-pressed={trafficFilter === mode}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </TuiTooltip>
 
             <TuiTooltip {...FIELD_EXPLANATIONS.procEtwStatus}>

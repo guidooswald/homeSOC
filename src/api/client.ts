@@ -9,6 +9,7 @@ import {
   InventoryInfo,
   NetworkInterface,
   ProcessTrafficSnapshot,
+  ProcTrafficFilter,
   ScanProgress,
   ScanRequest,
   ScanResult,
@@ -149,17 +150,17 @@ export async function getTrafficHistory(
 
 export async function getProcessTraffic(
   windowSecs: number,
-  excludeLocal = false
+  trafficFilter: ProcTrafficFilter = "none"
 ): Promise<ProcessTrafficSnapshot> {
   if (isTauri()) {
     return invoke<ProcessTrafficSnapshot>("get_process_traffic", {
       windowSecs,
-      excludeLocal,
+      trafficFilter,
     });
   }
   const params = new URLSearchParams({
     window: String(windowSecs),
-    exclude_local: String(excludeLocal),
+    traffic_filter: trafficFilter,
   });
   return apiRequest<ProcessTrafficSnapshot>(
     `/api/processes/traffic?${params.toString()}`
