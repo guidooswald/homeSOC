@@ -547,6 +547,14 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     title: "VIEW :: ALERTS [6]",
     body: "Show only hosts with High or Warning security observations (exposed risky ports, expired certs, or flagged status).",
   },
+  viewMobile: {
+    title: "VIEW :: MOBILE [7]",
+    body: "Show mobile phones and tablets detected via device category, iOS/Android DHCP or unicast mDNS fingerprints, Apple lockdownd (62078), Android ADB (5555), or phone hostnames.",
+  },
+  viewLaa: {
+    title: "VIEW :: LAA_MAC [8]",
+    body: "Show devices using a Locally Administered Address (LAA) — randomized or rotating Wi-Fi privacy MAC addresses used by phones, laptops, or VMs.",
+  },
   sortIp: {
     title: "SORT :: IP_ADDR",
     body: "Sort hosts numerically by IPv4 address (e.g. .1, .2, .11, .101).",
@@ -693,7 +701,7 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
   },
   hotkeyLegend: {
     title: "TERMINAL KEYBOARD SHORTCUTS",
-    body: "P switches LAN/Processes · J/K or Arrow keys move row selection · / focuses grep · 1-6 (LAN) or 1-4 (Processes) switch filters · L toggles NO_LOCAL (Processes) · B toggles rail (LAN) · T toggles traffic chart · R reloads/refreshes · Esc clears.",
+    body: "P switches LAN/Processes · J/K or Arrow keys move row selection · / focuses grep · 1-8 (LAN) or 1-4 (Processes) switch filters · L toggles NO_LOCAL (Processes) · B toggles rail (LAN) · T toggles traffic chart · R reloads/refreshes · Esc clears.",
   },
   liveTraffic: {
     title: "LIVE NETWORK TRAFFIC MONITOR",

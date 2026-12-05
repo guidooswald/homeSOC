@@ -46,7 +46,14 @@ import { ActiveView, HeaderBar, ProfileMode } from "./components/HeaderBar";
 import { TrafficChart } from "./components/TrafficChart";
 import { ProcessTrafficView } from "./components/ProcessTrafficView";
 import { TuiRail } from "./components/TuiRail";
-import { DeviceTable, FilterKey, SortDir, SortKey } from "./components/DeviceTable";
+import {
+  DeviceTable,
+  FilterKey,
+  isLaaDevice,
+  isMobileDevice,
+  SortDir,
+  SortKey,
+} from "./components/DeviceTable";
 import { DeviceDetailPanel } from "./components/DeviceDetailPanel";
 import { TuiTooltip } from "./components/TuiTooltip";
 import { FIELD_EXPLANATIONS } from "./utils/explanations";
@@ -171,6 +178,8 @@ const HOTKEY_FILTERS: Record<string, FilterKey> = {
   "4": "flagged",
   "5": "ports",
   "6": "alerts",
+  "7": "mobile",
+  "8": "laa",
 };
 
 export function App() {
@@ -815,6 +824,8 @@ export function App() {
       ) {
         return false;
       }
+      if (filter === "mobile" && !isMobileDevice(d)) return false;
+      if (filter === "laa" && !isLaaDevice(d)) return false;
 
       if (!q) return true;
       const hay = [
@@ -828,6 +839,12 @@ export function App() {
         d.netbios?.computer_name ?? "",
         d.upnp?.friendly_name ?? "",
         d.upnp?.manufacturer ?? "",
+        d.dhcp?.hostname ?? "",
+        d.dhcp?.vendor_class ?? "",
+        d.dhcp?.device_guess ?? "",
+        d.unicast_mdns?.device_model ?? "",
+        d.unicast_mdns?.friendly_name ?? "",
+        d.is_randomized_mac ? "laa randomized" : "",
         ...d.open_ports.map((p) => `${p.port} ${p.service} ${p.http_title ?? ""}`),
       ]
         .join(" ")
@@ -1218,7 +1235,7 @@ export function App() {
           <div className="tui-status-right">
             {activeView === "processes"
               ? "P LAN · J/K NAV · / GREP · 1-4 FILTER · L NO_LOCAL · T TRAFFIC · R REFRESH · ESC CLR"
-              : "P PROCS · J/K NAV · / GREP · 1-6 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR"}
+              : "P PROCS · J/K NAV · / GREP · 1-8 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR"}
           </div>
         </TuiTooltip>
       </footer>

@@ -20,7 +20,107 @@ export type FilterKey =
   | "unknown"
   | "flagged"
   | "ports"
-  | "alerts";
+  | "alerts"
+  | "mobile"
+  | "laa";
+
+export function isLaaDevice(d: DeviceInfo): boolean {
+  return Boolean(d.is_randomized_mac);
+}
+
+export function isMobileDevice(d: DeviceInfo): boolean {
+  if (d.is_gateway) return false;
+
+  const cat = d.device_category.toLowerCase();
+  if (
+    cat.includes("mobile") ||
+    cat.includes("phone") ||
+    cat.includes("android") ||
+    cat.includes("iphone") ||
+    cat.includes("ipad") ||
+    cat.includes("tablet")
+  ) {
+    return true;
+  }
+
+  const os = (d.os_hint ?? "").toLowerCase();
+  if (
+    os &&
+    !os.includes("linux / macos") &&
+    (os.includes("ios") ||
+      os.includes("ipados") ||
+      os.includes("android") ||
+      os.includes("iphone") ||
+      os.includes("ipad"))
+  ) {
+    return true;
+  }
+
+  const dhcpText = [
+    d.dhcp?.os_guess ?? "",
+    d.dhcp?.device_guess ?? "",
+    d.dhcp?.vendor_class ?? "",
+    d.dhcp?.hostname ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+  if (
+    dhcpText &&
+    [
+      "android",
+      "ios",
+      "ipados",
+      "iphone",
+      "ipad",
+      "galaxy",
+      "pixel",
+      "oneplus",
+      "redmi",
+      "xiaomi",
+      "mobile",
+    ].some((k) => dhcpText.includes(k))
+  ) {
+    return true;
+  }
+
+  const umdnsText = [
+    d.unicast_mdns?.device_model ?? "",
+    d.unicast_mdns?.os_guess ?? "",
+    d.unicast_mdns?.friendly_name ?? "",
+    d.unicast_mdns?.hostname ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+  if (
+    umdnsText &&
+    ["iphone", "ipad", "ios", "ipados", "android"].some((k) =>
+      umdnsText.includes(k)
+    )
+  ) {
+    return true;
+  }
+
+  if (d.open_ports.some((p) => p.port === 62078 || p.port === 5555)) {
+    return true;
+  }
+
+  const nameText = [
+    d.display_name,
+    d.hostname ?? "",
+    d.mdns_hostname ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+  return [
+    "iphone",
+    "ipad",
+    "galaxy",
+    "pixel",
+    "oneplus",
+    "redmi",
+    "xiaomi",
+  ].some((k) => nameText.includes(k));
+}
 
 export type SortKey = "ip" | "ports" | "trust" | "vendor";
 export type SortDir = "asc" | "desc";

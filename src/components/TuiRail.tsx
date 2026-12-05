@@ -1,7 +1,13 @@
 import { useRef } from "react";
 import { DeviceInfo, TrustStatus } from "../types/network";
 import { Explanation, FIELD_EXPLANATIONS, TRUST_EXPLANATIONS } from "../utils/explanations";
-import { FilterKey, SortDir, SortKey } from "./DeviceTable";
+import {
+  FilterKey,
+  isLaaDevice,
+  isMobileDevice,
+  SortDir,
+  SortKey,
+} from "./DeviceTable";
 import { TuiTooltip } from "./TuiTooltip";
 
 interface TuiRailProps {
@@ -45,6 +51,8 @@ export function TuiRail({
     alerts: devices.filter((d) =>
       d.findings.some((f) => f.severity === "high" || f.severity === "warning")
     ).length,
+    mobile: devices.filter(isMobileDevice).length,
+    laa: devices.filter(isLaaDevice).length,
   };
 
   const viewItems: [FilterKey, string, string, Explanation][] = [
@@ -54,6 +62,8 @@ export function TuiRail({
     ["flagged", "4", "FLAGGED", FIELD_EXPLANATIONS.viewFlagged],
     ["ports", "5", "PORTS>0", FIELD_EXPLANATIONS.viewPorts],
     ["alerts", "6", "ALERTS", FIELD_EXPLANATIONS.viewAlerts],
+    ["mobile", "7", "MOBILE", FIELD_EXPLANATIONS.viewMobile],
+    ["laa", "8", "LAA_MAC", FIELD_EXPLANATIONS.viewLaa],
   ];
 
   const sortItems: [SortKey, string, Explanation][] = [
