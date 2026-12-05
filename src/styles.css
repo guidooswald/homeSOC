@@ -1412,7 +1412,7 @@ body,
   padding: 3px 10px;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
 }
 
 .proc-grep-box {
@@ -1420,7 +1420,6 @@ body,
   align-items: center;
   gap: 6px;
   flex: 1 1 170px;
-  max-width: 280px;
   min-width: 130px;
   padding: 0 6px;
   background: var(--bg-panel);
@@ -1440,7 +1439,7 @@ body,
 .proc-filter-controls {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 14px;
   flex-wrap: wrap;
 }
 
