@@ -5,10 +5,12 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   WifiBandRecommendation,
   WifiChannelScore,
@@ -89,6 +91,70 @@ function bandLabel(band: string): string {
   if (band === "5ghz") return "5 GHz";
   if (band === "6ghz") return "6 GHz";
   return band.toUpperCase();
+}
+
+function bandShortLabel(band: string): string {
+  if (band === "2.4ghz") return "2.4G";
+  if (band === "5ghz") return "5G";
+  if (band === "6ghz") return "6G";
+  return band.toUpperCase();
+}
+
+function compactSecurityLabel(sec: string): string {
+  return sec
+    .replace("WPA2/WPA3-Personal", "WPA2/3-PSK")
+    .replace("WPA3-Personal", "WPA3-SAE")
+    .replace("WPA2-Personal", "WPA2-PSK")
+    .replace("WPA3-Enterprise", "WPA3-ENT")
+    .replace("WPA2-Enterprise", "WPA2-ENT")
+    .replace("WPA-Personal", "WPA-PSK")
+    .replace("WPA-Enterprise", "WPA-ENT");
+}
+
+function bandExplanation(band: string) {
+  if (band === "2.4ghz") return FIELD_EXPLANATIONS.wifiBand24;
+  if (band === "5ghz") return FIELD_EXPLANATIONS.wifiBand5;
+  return FIELD_EXPLANATIONS.wifiBand6;
+}
+
+function formatWifiNetworkTooltip(
+  net: WifiNetworkEntry,
+  allOverlaps: WifiOverlapPair[]
+): { title: string; body: string; note: string } {
+  const statusLine = net.connected
+    ? "CONNECTED (active association)"
+    : (net.last_seen_secs_ago ?? 0) > 0
+      ? `IN RANGE (cached · seen ${net.last_seen_secs_ago}s ago)`
+      : "IN RANGE (live in latest scan)";
+
+  const peers = allOverlaps
+    .filter((o) => o.bssid_a === net.bssid || o.bssid_b === net.bssid)
+    .map((o) => {
+      const peerSsid = o.bssid_a === net.bssid ? o.ssid_b : o.ssid_a;
+      const peerCh = o.bssid_a === net.bssid ? o.channel_b : o.channel_a;
+      return `${o.overlap_type.toUpperCase()} vs ${peerSsid} (CH ${peerCh}, ${o.overlap_mhz} MHz)`;
+    });
+
+  const body = [
+    `STATUS: ${statusLine}`,
+    `BSSID / VENDOR: ${net.bssid} · ${net.vendor ?? "Unknown vendor"}${net.is_randomized_mac ? " [LAA/RAND]" : ""}`,
+    `RF SPECTRUM: ${bandLabel(net.band)} · CH ${net.channel} (Center CH ${net.center_channel}) · ${net.channel_width_mhz} MHz (${net.freq_start_mhz.toFixed(1)}–${net.freq_end_mhz.toFixed(1)} MHz)`,
+    `SIGNAL: ${net.rssi_dbm} dBm (${net.signal_pct}%) · PHY: ${net.wifi_generation} (${net.phy_type}) · Max ${Math.round(net.max_rate_mbps)} Mbps`,
+    `SECURITY: ${net.security} · AKM ${net.auth_suite ?? "—"} / ${net.cipher_suite ?? "—"} · PMF ${net.pmf_status ?? "None"}${net.wps_enabled ? " · WPS ENABLED" : ""}`,
+    `BEACON / LOAD: ${net.beacon_interval_ms} ms · Uptime ${formatApUptime(net.ap_uptime_secs)}${net.country_code ? ` · Reg ${net.country_code}` : ""}${net.channel_utilization_pct !== null || net.bss_load_stations !== null ? ` · QBSS ${net.channel_utilization_pct ?? 0}% air (${net.bss_load_stations ?? 0} sta)` : ""}`,
+    `ROAMING: ${net.roaming_standards.length > 0 ? net.roaming_standards.join(", ") : "None advertised"}`,
+  ].join("\n");
+
+  const note =
+    peers.length > 0
+      ? `Overlaps (${peers.length}): ${peers.slice(0, 3).join("; ")}${peers.length > 3 ? ` (+${peers.length - 3} more)` : ""}`
+      : "No spectral overlap on this band · Click row to pin in AP Inspector";
+
+  return {
+    title: `${net.ssid} (${bandLabel(net.band)} · CH ${net.channel})`,
+    body,
+    note,
+  };
 }
 
 function bandTitleDetail(band: string): string {
@@ -300,13 +366,43 @@ function WifiBandSpectrumChart({
 }: BandSpectrumChartProps) {
   const [hoverBssid, setHoverBssid] = useState<string | null>(null);
   const [hoverChannel, setHoverChannel] = useState<WifiChannelScore | null>(null);
+  const svgHostRef = useRef<HTMLDivElement | null>(null);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
+    w: expanded ? 920 : 480,
+    h: expanded ? 210 : 165,
+  });
 
-  const vbW = expanded ? 920 : 680;
-  const vbH = 205;
-  const padL = 42;
-  const padR = 16;
-  const padT = 22;
-  const padB = 34;
+  useEffect(() => {
+    const el = svgHostRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = (w: number, h: number) => {
+      if (w > 40 && h > 40) {
+        const nextW = Math.round(w);
+        const nextH = Math.round(h);
+        setStageSize((prev) =>
+          Math.abs(prev.w - nextW) <= 1 && Math.abs(prev.h - nextH) <= 1
+            ? prev
+            : { w: nextW, h: nextH }
+        );
+      }
+    };
+    const rect = el.getBoundingClientRect();
+    update(rect.width, rect.height);
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        update(entry.contentRect.width, entry.contentRect.height);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [expanded]);
+
+  const vbW = Math.max(260, stageSize.w);
+  const vbH = Math.max(115, stageSize.h);
+  const padL = 38;
+  const padR = 14;
+  const padT = 20;
+  const padB = 30;
   const plotW = vbW - padL - padR;
   const plotH = vbH - padT - padB;
   const yBase = padT + plotH;
@@ -460,11 +556,15 @@ function WifiBandSpectrumChart({
     <div className="wifi-band-card">
       <div className="wifi-band-card-head">
         <div className="wifi-band-title-row">
-          <span className="wifi-band-pill">{bandLabel(band)}</span>
+          <TuiTooltip {...bandExplanation(band)}>
+            <span className="wifi-band-pill">{bandLabel(band)}</span>
+          </TuiTooltip>
           <span className="wifi-band-sub">{bandTitleDetail(band)}</span>
         </div>
         <div className="wifi-band-badges">
-          <span className="tag">{networks.length} AP{networks.length === 1 ? "" : "s"}</span>
+          <TuiTooltip {...FIELD_EXPLANATIONS.wifiBandApCount}>
+            <span className="tag">{networks.length} AP{networks.length === 1 ? "" : "s"}</span>
+          </TuiTooltip>
           {overlaps.length > 0 ? (
             <TuiTooltip {...FIELD_EXPLANATIONS.wifiOverlap}>
               <span className="tag wifi-tag-overlap">
@@ -472,26 +572,31 @@ function WifiBandSpectrumChart({
               </span>
             </TuiTooltip>
           ) : (
-            <span className="tag wifi-tag-clean">✓ NO OVERLAP</span>
+            <TuiTooltip {...FIELD_EXPLANATIONS.wifiBandClean}>
+              <span className="tag wifi-tag-clean">✓ NO OVERLAP</span>
+            </TuiTooltip>
           )}
           {recommendation && recommendation.current_channel !== null && (
-            <span
-              className={`tag ${
-                recommendation.should_switch ? "tag-warn" : "wifi-tag-clean"
-              }`}
-            >
-              CONN CH {recommendation.current_channel} ({recommendation.current_width_mhz ?? 20}M)
-            </span>
+            <TuiTooltip {...FIELD_EXPLANATIONS.wifiBandConnCh}>
+              <span
+                className={`tag ${
+                  recommendation.should_switch ? "tag-warn" : "wifi-tag-clean"
+                }`}
+              >
+                CONN CH {recommendation.current_channel} ({recommendation.current_width_mhz ?? 20}M)
+              </span>
+            </TuiTooltip>
           )}
         </div>
       </div>
 
       <div className="wifi-spectrum-stage">
-        <svg
-          className="wifi-spectrum-svg"
-          viewBox={`0 0 ${vbW} ${vbH}`}
-          preserveAspectRatio="xMidYMid meet"
-        >
+        <div ref={svgHostRef} className="wifi-svg-host">
+          <svg
+            className="wifi-spectrum-svg"
+            viewBox={`0 0 ${vbW} ${vbH}`}
+            preserveAspectRatio="xMidYMid meet"
+          >
           <defs>
             <pattern
               id={safePatternId}
@@ -623,8 +728,10 @@ function WifiBandSpectrumChart({
           />
 
           {/* X-axis Channel Ticks */}
-          {axisTicks.map((tick) => {
+          {axisTicks.map((tick, tIdx) => {
             const x = xForMhz(tick.mhz);
+            const showLabel =
+              band !== "5ghz" || vbW >= 420 || tIdx % 2 === 0;
             return (
               <g key={tick.ch}>
                 <line
@@ -636,17 +743,19 @@ function WifiBandSpectrumChart({
                   strokeWidth="1"
                   strokeDasharray="2 3"
                 />
-                <text
-                  x={x}
-                  y={yBase + 15}
-                  textAnchor="middle"
-                  fill={tick.accent ? "#d8c3a5" : "#807769"}
-                  fontSize="9.5"
-                  fontWeight={tick.accent ? "700" : "400"}
-                  fontFamily="var(--mono)"
-                >
-                  {tick.ch}
-                </text>
+                {showLabel && (
+                  <text
+                    x={x}
+                    y={yBase + 14}
+                    textAnchor="middle"
+                    fill={tick.accent ? "#d8c3a5" : "#807769"}
+                    fontSize={vbW < 400 ? "8.5" : "9.5"}
+                    fontWeight={tick.accent ? "700" : "400"}
+                    fontFamily="var(--mono)"
+                  >
+                    {tick.ch}
+                  </text>
+                )}
               </g>
             );
           })}
@@ -762,7 +871,8 @@ function WifiBandSpectrumChart({
               No {bandLabel(band)} access points detected in range
             </text>
           )}
-        </svg>
+          </svg>
+        </div>
 
         <div className="wifi-chart-hud">
           {activeNet ? (
@@ -830,7 +940,8 @@ function WifiBandSpectrumChart({
             </div>
 
           {recommendation.channel_scores.length > 0 && (
-            <div className="wifi-ch-bars" role="list" aria-label={`${band} channel scores`}>
+            <TuiTooltip {...FIELD_EXPLANATIONS.wifiChannelHeatmap} block>
+              <div className="wifi-ch-bars" role="list" aria-label={`${band} channel scores`}>
               {recommendation.channel_scores.map((cs) => {
                 const isRec = cs.channel === recommendation.recommended_channel;
                 const isCur = cs.channel === recommendation.current_channel;
@@ -863,7 +974,8 @@ function WifiBandSpectrumChart({
                 );
               })}
               </div>
-            )}
+            </TuiTooltip>
+          )}
           </div>
         );
       })()}
@@ -909,14 +1021,107 @@ export function WifiView({
   const wifiViewRef = useRef<HTMLDivElement | null>(null);
   const bandCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
+  const computeOptimumSpectrumHeight = useCallback((scope: BandScope): number => {
+    const fallbackH = typeof window !== "undefined" ? Math.max(520, window.innerHeight - 230) : 640;
+    const viewH = wifiViewRef.current?.getBoundingClientRect().height || fallbackH;
+    if (scope === "all") {
+      return Math.round(Math.min(380, Math.max(325, viewH * 0.46)));
+    }
+    return Math.round(Math.min(350, Math.max(295, viewH * 0.41)));
+  }, []);
+
   const [spectrumHeight, setSpectrumHeight] = useState<number>(() => {
     try {
       const raw = Number(localStorage.getItem("homesoc.ui.wifiSpectrumHeight"));
-      return Number.isFinite(raw) && raw >= 185 && raw <= 680 ? raw : 290;
+      return Number.isFinite(raw) && raw >= 185 && raw <= 680 ? raw : 330;
     } catch {
-      return 290;
+      return 330;
     }
   });
+
+  const handleSelectBandScope = useCallback(
+    (nextScope: BandScope) => {
+      setBandScope(nextScope);
+      setSpectrumHeight(computeOptimumSpectrumHeight(nextScope));
+    },
+    [computeOptimumSpectrumHeight]
+  );
+
+  // Row hover-over full-detail portal window
+  const [hoveredRow, setHoveredRow] = useState<{
+    net: WifiNetworkEntry;
+    rect: DOMRect;
+  } | null>(null);
+  const rowTipRef = useRef<HTMLDivElement | null>(null);
+  const rowHoverTimerRef = useRef<number | null>(null);
+  const [rowTipCoords, setRowTipCoords] = useState<{
+    top: number;
+    left: number;
+    ready: boolean;
+  }>({ top: -9999, left: -9999, ready: false });
+
+  const hideRowTooltip = useCallback(() => {
+    if (rowHoverTimerRef.current !== null) {
+      window.clearTimeout(rowHoverTimerRef.current);
+      rowHoverTimerRef.current = null;
+    }
+    setHoveredRow(null);
+    setRowTipCoords((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+  }, []);
+
+  const handleRowMouseEnter = useCallback(
+    (net: WifiNetworkEntry, el: HTMLTableRowElement) => {
+      if (rowHoverTimerRef.current !== null) {
+        window.clearTimeout(rowHoverTimerRef.current);
+      }
+      const rect = el.getBoundingClientRect();
+      rowHoverTimerRef.current = window.setTimeout(() => {
+        setHoveredRow({ net, rect });
+      }, 150);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!hoveredRow) return;
+    const onScrollOrDown = () => hideRowTooltip();
+    window.addEventListener("scroll", onScrollOrDown, true);
+    window.addEventListener("pointerdown", onScrollOrDown, true);
+    return () => {
+      window.removeEventListener("scroll", onScrollOrDown, true);
+      window.removeEventListener("pointerdown", onScrollOrDown, true);
+    };
+  }, [hoveredRow, hideRowTooltip]);
+
+  useEffect(
+    () => () => {
+      if (rowHoverTimerRef.current !== null) {
+        window.clearTimeout(rowHoverTimerRef.current);
+      }
+    },
+    []
+  );
+
+  useLayoutEffect(() => {
+    if (!hoveredRow || !rowTipRef.current) return;
+    const tipRect = rowTipRef.current.getBoundingClientRect();
+    const { rect } = hoveredRow;
+    const pad = 10;
+    const gap = 8;
+
+    let top = rect.top - tipRect.height - gap;
+    if (top < pad) {
+      top = rect.bottom + gap;
+    }
+    if (top + tipRect.height > window.innerHeight - pad) {
+      top = Math.max(pad, window.innerHeight - tipRect.height - pad);
+    }
+
+    let left = rect.left + Math.min(260, rect.width * 0.35) - tipRect.width / 2;
+    left = Math.max(pad, Math.min(left, window.innerWidth - tipRect.width - pad));
+
+    setRowTipCoords({ top: Math.round(top), left: Math.round(left), ready: true });
+  }, [hoveredRow]);
   const [draggingSpectrumH, setDraggingSpectrumH] = useState(false);
 
   const [bandWeights, setBandWeights] = useState<Record<string, number>>(() => {
@@ -1306,27 +1511,31 @@ export function WifiView({
           {adapter ? (
             <>
               <span className="mono-strong">{adapter.description}</span>
-              <span
-                className={`proc-etw-badge ${
-                  adapter.state === "connected" ? "proc-etw-live" : "proc-etw-warn"
-                }`}
-              >
-                {adapter.state.toUpperCase()}
-              </span>
-              {adapter.connected_ssid && (
-                <span className="wifi-conn-inline">
-                  <span className="safe">★ {adapter.connected_ssid}</span>
-                  <span className="muted">
-                    {adapter.connected_band ? bandLabel(adapter.connected_band) : ""}
-                    {adapter.connected_channel ? ` · CH ${adapter.connected_channel}` : ""}
-                    {adapter.connected_rssi_dbm !== null
-                      ? ` · ${adapter.connected_rssi_dbm} dBm`
-                      : ""}
-                    {adapter.connected_rx_kbps
-                      ? ` · ${Math.round(adapter.connected_rx_kbps / 1000)} Mbps`
-                      : ""}
-                  </span>
+              <TuiTooltip {...FIELD_EXPLANATIONS.wifiAdapterStatus}>
+                <span
+                  className={`proc-etw-badge ${
+                    adapter.state === "connected" ? "proc-etw-live" : "proc-etw-warn"
+                  }`}
+                >
+                  {adapter.state.toUpperCase()}
                 </span>
+              </TuiTooltip>
+              {adapter.connected_ssid && (
+                <TuiTooltip {...FIELD_EXPLANATIONS.wifiConnectedSummary}>
+                  <span className="wifi-conn-inline">
+                    <span className="safe">★ {adapter.connected_ssid}</span>
+                    <span className="muted">
+                      {adapter.connected_band ? bandLabel(adapter.connected_band) : ""}
+                      {adapter.connected_channel ? ` · CH ${adapter.connected_channel}` : ""}
+                      {adapter.connected_rssi_dbm !== null
+                        ? ` · ${adapter.connected_rssi_dbm} dBm`
+                        : ""}
+                      {adapter.connected_rx_kbps
+                        ? ` · ${Math.round(adapter.connected_rx_kbps / 1000)} Mbps`
+                        : ""}
+                    </span>
+                  </span>
+                </TuiTooltip>
               )}
             </>
           ) : (
@@ -1337,26 +1546,29 @@ export function WifiView({
         <div className="wifi-controls-group">
           {/* Supported Band Tabs */}
           <div className="traffic-win-group" role="group" aria-label="Supported Wi-Fi Bands">
-            <button
-              type="button"
-              className={`traffic-win-btn ${bandScope === "all" ? "active" : ""}`}
-              onClick={() => setBandScope("all")}
-            >
-              ALL BANDS ({allNetworks.length})
-            </button>
+            <TuiTooltip {...FIELD_EXPLANATIONS.wifiBandAll}>
+              <button
+                type="button"
+                className={`traffic-win-btn ${bandScope === "all" ? "active" : ""}`}
+                onClick={() => handleSelectBandScope("all")}
+              >
+                ALL BANDS ({allNetworks.length})
+              </button>
+            </TuiTooltip>
             {supportedBands.map((b) => {
               const cnt = allNetworks.filter((n) => n.band === b).length;
               const ovCnt = allOverlaps.filter((o) => o.band === b).length;
               return (
-                <button
-                  key={b}
-                  type="button"
-                  className={`traffic-win-btn ${bandScope === b ? "active" : ""}`}
-                  onClick={() => setBandScope(b as BandScope)}
-                >
-                  {bandLabel(b)} ({cnt})
-                  {ovCnt > 0 ? " ⚠" : ""}
-                </button>
+                <TuiTooltip key={b} {...bandExplanation(b)}>
+                  <button
+                    type="button"
+                    className={`traffic-win-btn ${bandScope === b ? "active" : ""}`}
+                    onClick={() => handleSelectBandScope(b as BandScope)}
+                  >
+                    {bandLabel(b)} ({cnt})
+                    {ovCnt > 0 ? " ⚠" : ""}
+                  </button>
+                </TuiTooltip>
               );
             })}
           </div>
@@ -1398,43 +1610,38 @@ export function WifiView({
                 : 0;
 
             return (
-              <button
-                type="button"
-                className={`btn btn-sm btn-primary wifi-scan-btn ${
-                  scanning ? "is-scanning" : ""
-                }`}
-                onClick={onScanNow}
-                disabled={scanning}
-                title={
-                  scanning
-                    ? "802.11 Wi-Fi scan currently running..."
-                    : scanMode === "once"
-                      ? "Trigger active 802.11 probe scan immediately"
-                      : `Next auto-scan in ${(remainingMs / 1000).toFixed(1)}s — click to scan now`
-                }
-              >
-                {progressPct > 0 && (
-                  <span
-                    className="wifi-scan-progress-fill"
-                    style={{ width: `${progressPct.toFixed(1)}%` }}
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="wifi-scan-btn-label">
-                  {scanning ? (
-                    <>
-                      <span className="wifi-spin-icon" aria-hidden="true">
-                        ↻
-                      </span>
-                      SCANNING...
-                    </>
-                  ) : scanMode !== "once" && nextScanAtMs !== null ? (
-                    `[↻ SCAN ${(remainingMs / 1000).toFixed(1)}s]`
-                  ) : (
-                    "[↻ SCAN NOW]"
+              <TuiTooltip {...FIELD_EXPLANATIONS.wifiScanNowBtn}>
+                <button
+                  type="button"
+                  className={`btn btn-sm btn-primary wifi-scan-btn ${
+                    scanning ? "is-scanning" : ""
+                  }`}
+                  onClick={onScanNow}
+                  disabled={scanning}
+                >
+                  {progressPct > 0 && (
+                    <span
+                      className="wifi-scan-progress-fill"
+                      style={{ width: `${progressPct.toFixed(1)}%` }}
+                      aria-hidden="true"
+                    />
                   )}
-                </span>
-              </button>
+                  <span className="wifi-scan-btn-label">
+                    {scanning ? (
+                      <>
+                        <span className="wifi-spin-icon" aria-hidden="true">
+                          ↻
+                        </span>
+                        SCANNING...
+                      </>
+                    ) : scanMode !== "once" && nextScanAtMs !== null ? (
+                      `[↻ SCAN ${(remainingMs / 1000).toFixed(1)}s]`
+                    ) : (
+                      "[↻ SCAN NOW]"
+                    )}
+                  </span>
+                </button>
+              </TuiTooltip>
             );
           })()}
 
@@ -1512,9 +1719,9 @@ export function WifiView({
         className={`traffic-splitter wifi-h-splitter ${draggingSpectrumH ? "dragging" : ""}`}
         role="separator"
         aria-orientation="horizontal"
-        title="Drag to resize RF spectrum height (double-click to reset)"
+        title="Drag to resize RF spectrum height (double-click for optimum height)"
         onPointerDown={handleSpectrumHeightDown}
-        onDoubleClick={() => setSpectrumHeight(290)}
+        onDoubleClick={() => setSpectrumHeight(computeOptimumSpectrumHeight(bandScope))}
       />
 
       {/* Bottom Split: Network Matrix + AP Inspector */}
@@ -1556,20 +1763,21 @@ export function WifiView({
               <div className="traffic-win-group">
                 {(
                   [
-                    ["all", `ALL (${allNetworks.length})`],
-                    ["overlap", `OVERLAP (${overlapNetworkCount})`],
-                    ["connected", "CONNECTED"],
-                    ["insecure", `OPEN/WPS (${insecureCount})`],
-                  ] as [WifiFilterKey, string][]
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`traffic-win-btn ${filter === key ? "active" : ""}`}
-                    onClick={() => setFilter(key)}
-                  >
-                    {label}
-                  </button>
+                    ["all", `ALL (${allNetworks.length})`, FIELD_EXPLANATIONS.wifiFilterAll],
+                    ["overlap", `OVERLAP (${overlapNetworkCount})`, FIELD_EXPLANATIONS.wifiFilterOverlap],
+                    ["connected", "CONNECTED", FIELD_EXPLANATIONS.wifiFilterConnected],
+                    ["insecure", `OPEN/WPS (${insecureCount})`, FIELD_EXPLANATIONS.wifiFilterInsecure],
+                  ] as [WifiFilterKey, string, typeof FIELD_EXPLANATIONS.wifiFilterAll][]
+                ).map(([key, label, tip]) => (
+                  <TuiTooltip key={key} {...tip}>
+                    <button
+                      type="button"
+                      className={`traffic-win-btn ${filter === key ? "active" : ""}`}
+                      onClick={() => setFilter(key)}
+                    >
+                      {label}
+                    </button>
+                  </TuiTooltip>
                 ))}
               </div>
             </div>
@@ -1604,13 +1812,15 @@ export function WifiView({
                   <tr>
                     <th />
                     <th>
-                      <button
-                        type="button"
-                        className={`th-sort-btn ${sortBy === "ssid" ? "active" : ""}`}
-                        onClick={() => handleSortClick("ssid")}
-                      >
-                        SSID / BSSID / VENDOR{sortArrow("ssid")}
-                      </button>
+                      <TuiTooltip {...FIELD_EXPLANATIONS.wifiColSsid} underline>
+                        <button
+                          type="button"
+                          className={`th-sort-btn ${sortBy === "ssid" ? "active" : ""}`}
+                          onClick={() => handleSortClick("ssid")}
+                        >
+                          SSID / BSSID / VENDOR{sortArrow("ssid")}
+                        </button>
+                      </TuiTooltip>
                       <span
                         className={`wifi-col-resizer ${draggingCol === "ssid" ? "dragging" : ""}`}
                         role="separator"
@@ -1625,13 +1835,15 @@ export function WifiView({
                       />
                     </th>
                     <th>
-                      <button
-                        type="button"
-                        className={`th-sort-btn ${sortBy === "channel" ? "active" : ""}`}
-                        onClick={() => handleSortClick("channel")}
-                      >
-                        BAND / CHANNEL{sortArrow("channel")}
-                      </button>
+                      <TuiTooltip {...FIELD_EXPLANATIONS.wifiColChannel} underline>
+                        <button
+                          type="button"
+                          className={`th-sort-btn ${sortBy === "channel" ? "active" : ""}`}
+                          onClick={() => handleSortClick("channel")}
+                        >
+                          BAND / CHANNEL{sortArrow("channel")}
+                        </button>
+                      </TuiTooltip>
                       <span
                         className={`wifi-col-resizer ${draggingCol === "channel" ? "dragging" : ""}`}
                         role="separator"
@@ -1646,13 +1858,15 @@ export function WifiView({
                       />
                     </th>
                     <th className="text-right">
-                      <button
-                        type="button"
-                        className={`th-sort-btn th-sort-right ${sortBy === "signal" ? "active" : ""}`}
-                        onClick={() => handleSortClick("signal")}
-                      >
-                        SIGNAL{sortArrow("signal")}
-                      </button>
+                      <TuiTooltip {...FIELD_EXPLANATIONS.wifiColSignal} underline>
+                        <button
+                          type="button"
+                          className={`th-sort-btn th-sort-right ${sortBy === "signal" ? "active" : ""}`}
+                          onClick={() => handleSortClick("signal")}
+                        >
+                          SIGNAL{sortArrow("signal")}
+                        </button>
+                      </TuiTooltip>
                       <span
                         className={`wifi-col-resizer ${draggingCol === "signal" ? "dragging" : ""}`}
                         role="separator"
@@ -1667,7 +1881,9 @@ export function WifiView({
                       />
                     </th>
                     <th>
-                      <span>GEN / RATE</span>
+                      <TuiTooltip {...FIELD_EXPLANATIONS.wifiColPhy} underline>
+                        <span>GEN / RATE</span>
+                      </TuiTooltip>
                       <span
                         className={`wifi-col-resizer ${draggingCol === "phy" ? "dragging" : ""}`}
                         role="separator"
@@ -1682,13 +1898,15 @@ export function WifiView({
                       />
                     </th>
                     <th>
-                      <button
-                        type="button"
-                        className={`th-sort-btn ${sortBy === "security" ? "active" : ""}`}
-                        onClick={() => handleSortClick("security")}
-                      >
-                        SECURITY{sortArrow("security")}
-                      </button>
+                      <TuiTooltip {...FIELD_EXPLANATIONS.wifiColSecurity} underline>
+                        <button
+                          type="button"
+                          className={`th-sort-btn ${sortBy === "security" ? "active" : ""}`}
+                          onClick={() => handleSortClick("security")}
+                        >
+                          SECURITY{sortArrow("security")}
+                        </button>
+                      </TuiTooltip>
                       <span
                         className={`wifi-col-resizer ${draggingCol === "security" ? "dragging" : ""}`}
                         role="separator"
@@ -1703,7 +1921,9 @@ export function WifiView({
                       />
                     </th>
                     <th>
-                      <span>LOAD</span>
+                      <TuiTooltip {...FIELD_EXPLANATIONS.wifiColLoad} underline>
+                        <span>LOAD</span>
+                      </TuiTooltip>
                       <span
                         className={`wifi-col-resizer ${draggingCol === "load" ? "dragging" : ""}`}
                         role="separator"
@@ -1732,12 +1952,14 @@ export function WifiView({
                           hasOv ? "wifi-row-overlap" : ""
                         }`}
                         onClick={() => onSelectBssid(net.bssid)}
+                        onMouseEnter={(e) => handleRowMouseEnter(net, e.currentTarget)}
+                        onMouseLeave={hideRowTooltip}
                       >
                         <td className="cursor-col">
                           {selected ? ">" : net.connected ? "★" : ""}
                         </td>
                         <td>
-                          <div className="wifi-ssid-row">
+                          <div className="wifi-ssid-row wifi-cell-line">
                             <span
                               className="wifi-swatch"
                               style={{ backgroundColor: curveColor }}
@@ -1748,33 +1970,30 @@ export function WifiView({
                             {net.connected && (
                               <span className="tag wifi-tag-clean">CONN</span>
                             )}
-                            {net.hidden && <span className="tag">HIDDEN</span>}
+                            {net.hidden && <span className="tag">HID</span>}
                             {(net.last_seen_secs_ago ?? 0) > 0 && (
-                              <span
-                                className="tag wifi-tag-age"
-                                title="Retained in continuous scan cache (removed if unseen for >60s)"
-                              >
+                              <span className="tag wifi-tag-age">
                                 {net.last_seen_secs_ago}s
                               </span>
                             )}
                           </div>
-                          <div className="device-subline proc-path-line">
+                          <div className="device-subline wifi-cell-line">
                             {net.bssid}
                             {net.vendor ? ` · ${net.vendor}` : ""}
                             {net.is_randomized_mac ? " · [LAA]" : ""}
                           </div>
                         </td>
                         <td>
-                          <div className="wifi-ch-cell">
+                          <div className="wifi-ch-cell wifi-cell-line">
                             <span className="wifi-band-mini">
-                              {bandLabel(net.band)}
+                              {bandShortLabel(net.band)}
                             </span>
                             <span className="mono-strong">
                               CH {net.channel}
                             </span>
                             <span className="muted">({net.channel_width_mhz}M)</span>
                           </div>
-                          <div className="wifi-ov-subline">
+                          <div className="wifi-ov-subline wifi-cell-line">
                             {hasOv ? (
                               <span
                                 className={`wifi-ov-chip ${
@@ -1783,18 +2002,18 @@ export function WifiView({
                                     : "ov-co"
                                 }`}
                               >
-                                ⚠ {net.overlap_severity.toUpperCase()} (
+                                ⚠ {net.overlap_severity === "adjacent" ? "ADJ" : "CO-CH"} (
                                 {net.overlapping_bssids.length})
                               </span>
                             ) : (
                               <span className="muted">
-                                {net.primary_freq_mhz} MHz · clear
+                                {net.primary_freq_mhz} MHz · clr
                               </span>
                             )}
                           </div>
                         </td>
                         <td className="text-right">
-                          <div className="wifi-sig-top">
+                          <div className="wifi-sig-top wifi-cell-line">
                             <span className="mono-strong amber">
                               {net.rssi_dbm} dBm
                             </span>
@@ -1817,17 +2036,21 @@ export function WifiView({
                           </div>
                         </td>
                         <td>
-                          <div className="mono-strong">{net.wifi_generation}</div>
-                          <div className="device-subline">
-                            {net.phy_type} · {Math.round(net.max_rate_mbps)} Mbps
+                          <div className="mono-strong wifi-cell-line">
+                            {net.wifi_generation}
+                          </div>
+                          <div className="device-subline wifi-cell-line">
+                            {net.phy_type.replace("802.11", "11")} · {Math.round(net.max_rate_mbps)}M
                           </div>
                         </td>
                         <td>
-                          <span className={`wifi-sec-pill ${securityToneClass(net)}`}>
-                            {net.security}
-                          </span>
-                          <div className="device-subline">
-                            {net.pmf_status ? `PMF:${net.pmf_status}` : net.cipher_suite ?? ""}
+                          <div className="wifi-cell-line">
+                            <span className={`wifi-sec-pill ${securityToneClass(net)}`}>
+                              {compactSecurityLabel(net.security)}
+                            </span>
+                          </div>
+                          <div className="device-subline wifi-cell-line">
+                            {net.pmf_status ? `PMF:${net.pmf_status}` : net.cipher_suite ?? "—"}
                             {net.wps_enabled ? " · WPS!" : ""}
                           </div>
                         </td>
@@ -1835,17 +2058,22 @@ export function WifiView({
                           {net.bss_load_stations !== null ||
                           net.channel_utilization_pct !== null ? (
                             <>
-                              <div className="mono-strong">
+                              <div className="mono-strong wifi-cell-line">
                                 {net.channel_utilization_pct ?? "—"}% air
                               </div>
-                              <div className="device-subline">
+                              <div className="device-subline wifi-cell-line">
                                 {net.bss_load_stations ?? 0} sta
                               </div>
                             </>
                           ) : (
-                            <span className="muted" style={{ fontSize: 10.5 }}>
-                              —
-                            </span>
+                            <>
+                              <div className="muted wifi-cell-line" style={{ fontSize: 10.5 }}>
+                                —
+                              </div>
+                              <div className="device-subline wifi-cell-line">
+                                n/a
+                              </div>
+                            </>
                           )}
                         </td>
                         <td className="wifi-col-spacer" />
@@ -1915,7 +2143,9 @@ export function WifiView({
 
               <div className="section-card">
                 <div className="section-title">
-                  <span>RF SIGNAL &amp; SPECTRUM</span>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.wifiInspectSignal} underline>
+                    <span>RF SIGNAL &amp; SPECTRUM</span>
+                  </TuiTooltip>
                   <span className="amber mono-strong">
                     {selectedNet.rssi_dbm} dBm ({selectedNet.signal_pct}%)
                   </span>
@@ -1934,28 +2164,38 @@ export function WifiView({
                   onDoubleClick={() => setSparkHeight(74)}
                 />
                 <div className="kv-grid" style={{ marginTop: 8 }}>
-                  <span className="kv-key">BAND / CHANNEL</span>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.wifiInspectBandCh} underline>
+                    <span className="kv-key">BAND / CHANNEL</span>
+                  </TuiTooltip>
                   <span className="kv-val">
                     {bandLabel(selectedNet.band)} · Primary CH {selectedNet.channel} (Center CH{" "}
                     {selectedNet.center_channel})
                   </span>
-                  <span className="kv-key">FREQUENCY SPAN</span>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.wifiInspectFreqSpan} underline>
+                    <span className="kv-key">FREQUENCY SPAN</span>
+                  </TuiTooltip>
                   <span className="kv-val">
                     {selectedNet.freq_start_mhz.toFixed(1)}–{selectedNet.freq_end_mhz.toFixed(1)} MHz
                     ({selectedNet.channel_width_mhz} MHz) · Primary {selectedNet.primary_freq_mhz} MHz
                   </span>
-                  <span className="kv-key">GENERATION / PHY</span>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.wifiInspectPhyGen} underline>
+                    <span className="kv-key">GENERATION / PHY</span>
+                  </TuiTooltip>
                   <span className="kv-val">
                     {selectedNet.wifi_generation} ({selectedNet.phy_type}) · Max{" "}
                     {Math.round(selectedNet.max_rate_mbps)} Mbps · {selectedNet.bss_type}
                   </span>
-                  <span className="kv-key">BEACON / UPTIME</span>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.wifiInspectBeaconUptime} underline>
+                    <span className="kv-key">BEACON / UPTIME</span>
+                  </TuiTooltip>
                   <span className="kv-val">
                     Interval {selectedNet.beacon_interval_ms} ms · AP Uptime{" "}
                     {formatApUptime(selectedNet.ap_uptime_secs)}
                     {selectedNet.country_code ? ` · Reg ${selectedNet.country_code}` : ""}
                   </span>
-                  <span className="kv-key">LAST SEEN</span>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.wifiInspectLastSeen} underline>
+                    <span className="kv-key">LAST SEEN</span>
+                  </TuiTooltip>
                   <span className="kv-val">
                     {(selectedNet.last_seen_secs_ago ?? 0) > 0 ? (
                       <span className="muted">
@@ -1970,13 +2210,17 @@ export function WifiView({
 
               <div className="section-card">
                 <div className="section-title">
-                  <span>SECURITY &amp; 802.11 CAPABILITIES</span>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.wifiColSecurity} underline>
+                    <span>SECURITY &amp; 802.11 CAPABILITIES</span>
+                  </TuiTooltip>
                   <span className={`wifi-sec-pill ${securityToneClass(selectedNet)}`}>
                     {selectedNet.security}
                   </span>
                 </div>
                 <div className="kv-grid">
-                  <span className="kv-key">AUTH / CIPHER</span>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.wifiInspectAuthCipher} underline>
+                    <span className="kv-key">AUTH / CIPHER</span>
+                  </TuiTooltip>
                   <span className="kv-val">
                     {selectedNet.auth_suite ?? "—"} / {selectedNet.cipher_suite ?? "—"}
                   </span>
@@ -1994,7 +2238,9 @@ export function WifiView({
                       <span className="safe">Disabled / Not advertised</span>
                     )}
                   </span>
-                  <span className="kv-key">ROAMING</span>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.wifiInspectRoaming} underline>
+                    <span className="kv-key">ROAMING</span>
+                  </TuiTooltip>
                   <span className="kv-val">
                     {selectedNet.roaming_standards.length > 0
                       ? selectedNet.roaming_standards.join(" · ")
@@ -2014,7 +2260,9 @@ export function WifiView({
 
               <div className="section-card">
                 <div className="section-title">
-                  <span>CHANNEL OVERLAP &amp; RECOMMENDATION</span>
+                  <TuiTooltip {...FIELD_EXPLANATIONS.wifiInspectOverlapCard} underline>
+                    <span>CHANNEL OVERLAP &amp; RECOMMENDATION</span>
+                  </TuiTooltip>
                   <span className="muted">{bandLabel(selectedNet.band)}</span>
                 </div>
                 {selectedOverlaps.length === 0 ? (
@@ -2078,6 +2326,28 @@ export function WifiView({
           )}
         </aside>
       </main>
+
+      {hoveredRow &&
+        (() => {
+          const tip = formatWifiNetworkTooltip(hoveredRow.net, allOverlaps);
+          return createPortal(
+            <div
+              ref={rowTipRef}
+              className="tui-tooltip wifi-row-tooltip"
+              role="tooltip"
+              style={{
+                top: `${rowTipCoords.top}px`,
+                left: `${rowTipCoords.left}px`,
+                opacity: rowTipCoords.ready ? 1 : 0,
+              }}
+            >
+              <div className="tui-tooltip-head">[AP // {tip.title}]</div>
+              <div className="tui-tooltip-body">{tip.body}</div>
+              <div className="tui-tooltip-note">&gt; {tip.note}</div>
+            </div>,
+            document.body
+          );
+        })()}
     </div>
   );
 }

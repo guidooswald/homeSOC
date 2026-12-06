@@ -761,6 +761,134 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     title: "WI-FI PROTECTED SETUP (WPS)",
     body: "Advertises WPS PIN/PBC support in beacon vendor IEs. WPS PIN mode is historically vulnerable to brute-force Pixie-Dust attacks.",
   },
+  wifiAdapterStatus: {
+    title: "WLAN ADAPTER STATE",
+    body: "Active Windows 802.11 wireless adapter enumerated via WlanEnumInterfaces and its current association state (CONNECTED / DISCONNECTED).",
+  },
+  wifiConnectedSummary: {
+    title: "CURRENTLY ASSOCIATED AP",
+    body: "Your live associated SSID, radio band, active channel, live RSSI signal strength, and negotiated link rate reported by the Windows WLAN interface.",
+  },
+  wifiBandAll: {
+    title: "VIEW :: ALL SUPPORTED BANDS",
+    body: "Display RF spectrum graphs for every band your Wi-Fi adapter supports side-by-side and list networks across all bands.",
+    note: "Automatically sizes the spectrum tile height so all supported bands fit cleanly.",
+  },
+  wifiBand24: {
+    title: "BAND :: 2.4 GHz (ISM)",
+    body: "2400–2484 MHz (Channels 1–13/14). Longest wall penetration but only three non-overlapping 20 MHz channels (1, 6, 11).",
+    note: "Clicking isolates the 2.4 GHz spectrum graph at optimum height and filters the table below.",
+  },
+  wifiBand5: {
+    title: "BAND :: 5 GHz (UNII-1..3)",
+    body: "5170–5835 MHz. Supports 20/40/80/160 MHz channels with much higher throughput and minimal adjacent-channel overlap; Channels 52–144 require DFS radar checks.",
+    note: "Clicking isolates the 5 GHz spectrum graph at optimum height and filters the table below.",
+  },
+  wifiBand6: {
+    title: "BAND :: 6 GHz (Wi-Fi 6E / 7)",
+    body: "5945–7125 MHz spectrum exclusive to Wi-Fi 6E/7 clients with wide clean 80/160/320 MHz channels and mandatory WPA3 + PMF security.",
+    note: "Clicking isolates the 6 GHz spectrum graph at optimum height and filters the table below.",
+  },
+  wifiScanNowBtn: {
+    title: "ACTIVE RF BEACON PROBE",
+    body: "Triggers WlanScan on the wireless NIC to force fresh 802.11 probe/beacon discovery across all channels. During 1s/5s/10s mode, the bar shows time remaining until the next background poll.",
+  },
+  wifiBandApCount: {
+    title: "VISIBLE ACCESS POINTS",
+    body: "Total unique BSSID radios currently visible or retained (up to 60s) on this radio band.",
+  },
+  wifiBandClean: {
+    title: "CLEAR SPECTRUM",
+    body: "No spectral overlap was detected between any two APs currently operating in this frequency band.",
+  },
+  wifiBandConnCh: {
+    title: "ASSOCIATED CHANNEL & WIDTH",
+    body: "Channel number and channel bandwidth (20/40/80/160 MHz) of the BSSID your adapter is currently connected to in this band.",
+  },
+  wifiChannelHeatmap: {
+    title: "PER-CHANNEL QUALITY SCORES (0–100)",
+    body: "Each tile scores a candidate channel (green >=85, amber 60–84, red <60). ★ marks the recommended best channel, ● marks your currently connected channel, and dashed borders denote 5 GHz DFS radar channels.",
+    note: "Hover any channel tile for exact co-channel/adjacent counts and strongest neighbor dBm.",
+  },
+  wifiFilterAll: {
+    title: "FILTER :: ALL ACCESS POINTS",
+    body: "Show every discovered or recently retained BSSID matching the selected band tab.",
+  },
+  wifiFilterOverlap: {
+    title: "FILTER :: OVERLAPPING CHANNELS",
+    body: "Show only access points experiencing co-channel or adjacent-channel RF spectrum overlap with another nearby AP.",
+  },
+  wifiFilterConnected: {
+    title: "FILTER :: CURRENTLY CONNECTED",
+    body: "Show only the specific BSSID radio your machine is currently associated with.",
+  },
+  wifiFilterInsecure: {
+    title: "FILTER :: OPEN / WEP / WPS",
+    body: "Highlight access points with weak or missing encryption (Open, WEP) or WPS PIN/PBC enabled.",
+  },
+  wifiColSsid: {
+    title: "COLUMN :: SSID / BSSID / VENDOR",
+    body: "Network name (SSID), hardware radio MAC address (BSSID), OUI chipset vendor, [CONN] badge, or retention age (retained up to 60s if temporarily missed).",
+    note: "Click to sort · Hover any row for full AP details.",
+  },
+  wifiColChannel: {
+    title: "COLUMN :: BAND / CHANNEL & OVERLAP",
+    body: "Operating band (2.4G / 5G / 6G), primary channel, channel width in MHz, and whether the AP overlaps neighboring radios (CO-CH or ADJ).",
+  },
+  wifiColSignal: {
+    title: "COLUMN :: SIGNAL STRENGTH (RSSI)",
+    body: "Received Signal Strength Indicator in dBm (-30 dBm strongest to -100 dBm noise floor) plus Windows link quality % meter.",
+  },
+  wifiColPhy: {
+    title: "COLUMN :: WI-FI GENERATION & PHY RATE",
+    body: "Highest detected 802.11 generation (Wi-Fi 4/5/6/6E/7), PHY standard, and theoretical maximum link speed in Mbps.",
+  },
+  wifiColSecurity: {
+    title: "COLUMN :: SECURITY, PMF & WPS",
+    body: "Authentication suite parsed from 802.11 RSN IEs (WPA3/WPA2/Open), cipher / 802.11w Protected Management Frames status, and WPS flag.",
+  },
+  wifiColLoad: {
+    title: "COLUMN :: QBSS AIRTIME LOAD",
+    body: "Channel utilization (%) and associated client station count from 802.11e QBSS Load beacons (shows — if the AP does not broadcast IE 11).",
+  },
+  wifiInspectSignal: {
+    title: "LIVE RSSI HISTORY & SPECTRUM",
+    body: "Rolling signal strength trend (dBm) captured across scans alongside channel placement and beacon timing telemetry.",
+    note: "Drag the handle below the chart to resize height.",
+  },
+  wifiInspectBandCh: {
+    title: "PRIMARY & CENTER CHANNEL",
+    body: "Primary 20 MHz control/beacon channel versus the wideband center channel (e.g. an 80 MHz channel spanning Ch 36–48 centers on Ch 42).",
+  },
+  wifiInspectFreqSpan: {
+    title: "OCCUPIED FREQUENCY SPAN (MHz)",
+    body: "Exact lower-to-upper RF frequency boundaries used by this AP (center frequency ± bandwidth/2). Overlaps occur whenever two AP spans intersect.",
+  },
+  wifiInspectPhyGen: {
+    title: "WI-FI GENERATION & BSS TYPE",
+    body: "Decoded 802.11 amendment (HT/VHT/HE/EHT), theoretical peak PHY rate at this channel width, and network mode (Infrastructure vs Ad-Hoc).",
+  },
+  wifiInspectBeaconUptime: {
+    title: "BEACON INTERVAL, UPTIME & COUNTRY",
+    body: "Beacon frame period in milliseconds (typically ~102 ms), time since AP radio boot derived from the 64-bit TSF timestamp, and 802.11d regulatory country code.",
+  },
+  wifiInspectLastSeen: {
+    title: "CACHE FRESHNESS (60s RETENTION)",
+    body: "Indicates whether this BSSID appeared in the latest Windows driver scan or is temporarily retained from earlier continuous scans (pruned if unseen for >60s).",
+  },
+  wifiInspectAuthCipher: {
+    title: "AKM AUTHENTICATION & CIPHER SUITE",
+    body: "Key management (SAE, PSK, 802.1X, OWE) and encryption cipher (CCMP-128, GCMP-256, TKIP, WEP) decoded directly from RSN IE 48.",
+  },
+  wifiInspectRoaming: {
+    title: "FAST ROAMING STANDARDS (k/v/r)",
+    body: "802.11k (Radio Measurement neighbor reports), 802.11v (BSS Transition steering), and 802.11r (Fast BSS Transition handoff) advertised by the AP.",
+  },
+  wifiInspectOverlapCard: {
+    title: "CHANNEL OVERLAP & SWITCH ADVICE",
+    body: "Lists every nearby AP colliding with this radio's frequency span and shows the highest-scoring channel recommendation for this band.",
+    note: "Click any overlapping AP entry to jump straight to that BSSID.",
+  },
   procEtwStatus: {
     title: "WINSOCK AFD ETW CAPTURE",
     body: "Real-time per-process socket byte attribution via Microsoft-Windows-Winsock-AFD Event Tracing for Windows + IP Helper socket table.",
