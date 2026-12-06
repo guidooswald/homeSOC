@@ -1030,22 +1030,43 @@ export function WifiView({
     return Math.round(Math.min(350, Math.max(295, viewH * 0.41)));
   }, []);
 
-  const [spectrumHeight, setSpectrumHeight] = useState<number>(() => {
+  const heightBucket = (scope: BandScope): "all" | "single" =>
+    scope === "all" ? "all" : "single";
+
+  const [savedSpectrumHeights, setSavedSpectrumHeights] = useState<{
+    all?: number;
+    single?: number;
+  }>(() => {
     try {
-      const raw = Number(localStorage.getItem("homesoc.ui.wifiSpectrumHeight"));
-      return Number.isFinite(raw) && raw >= 185 && raw <= 680 ? raw : 330;
+      const raw = localStorage.getItem("homesoc.ui.wifiSpectrumHeights");
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        const next: { all?: number; single?: number } = {};
+        if (typeof parsed.all === "number" && parsed.all >= 185 && parsed.all <= 680) {
+          next.all = parsed.all;
+        }
+        if (typeof parsed.single === "number" && parsed.single >= 185 && parsed.single <= 680) {
+          next.single = parsed.single;
+        }
+        return next;
+      }
+      const legacy = Number(localStorage.getItem("homesoc.ui.wifiSpectrumHeight"));
+      if (Number.isFinite(legacy) && legacy >= 185 && legacy <= 680) {
+        return { all: legacy };
+      }
     } catch {
-      return 330;
+      // Ignore storage errors
     }
+    return {};
   });
 
-  const handleSelectBandScope = useCallback(
-    (nextScope: BandScope) => {
-      setBandScope(nextScope);
-      setSpectrumHeight(computeOptimumSpectrumHeight(nextScope));
-    },
-    [computeOptimumSpectrumHeight]
-  );
+  const activeBucket = heightBucket(bandScope);
+  const spectrumHeight =
+    savedSpectrumHeights[activeBucket] ?? computeOptimumSpectrumHeight(bandScope);
+
+  const handleSelectBandScope = useCallback((nextScope: BandScope) => {
+    setBandScope(nextScope);
+  }, []);
 
   // Row hover-over full-detail portal window
   const [hoveredRow, setHoveredRow] = useState<{
@@ -1193,11 +1214,14 @@ export function WifiView({
 
   useEffect(() => {
     try {
-      localStorage.setItem("homesoc.ui.wifiSpectrumHeight", String(Math.round(spectrumHeight)));
+      localStorage.setItem(
+        "homesoc.ui.wifiSpectrumHeights",
+        JSON.stringify(savedSpectrumHeights)
+      );
     } catch {
       // Ignore storage errors
     }
-  }, [spectrumHeight]);
+  }, [savedSpectrumHeights]);
 
   useEffect(() => {
     try {
@@ -1228,6 +1252,7 @@ export function WifiView({
       e.preventDefault();
       const startY = e.clientY;
       const startH = spectrumHeight;
+      const bucket = activeBucket;
       const viewHeight = wifiViewRef.current?.getBoundingClientRect().height ?? window.innerHeight;
       const maxH = Math.max(260, Math.floor(viewHeight * 0.72));
       setDraggingSpectrumH(true);
@@ -1238,8 +1263,8 @@ export function WifiView({
 
       const onMove = (moveEvent: PointerEvent) => {
         const delta = moveEvent.clientY - startY;
-        const clamped = Math.min(maxH, Math.max(185, startH + delta));
-        setSpectrumHeight(Math.round(clamped));
+        const clamped = Math.round(Math.min(maxH, Math.max(185, startH + delta)));
+        setSavedSpectrumHeights((prev) => ({ ...prev, [bucket]: clamped }));
       };
 
       const onUp = () => {
@@ -1255,7 +1280,7 @@ export function WifiView({
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onUp);
     },
-    [spectrumHeight]
+    [spectrumHeight, activeBucket]
   );
 
   const handleBandSplitDown = useCallback(
@@ -1719,9 +1744,15 @@ export function WifiView({
         className={`traffic-splitter wifi-h-splitter ${draggingSpectrumH ? "dragging" : ""}`}
         role="separator"
         aria-orientation="horizontal"
-        title="Drag to resize RF spectrum height (double-click for optimum height)"
+        title="Drag to resize RF spectrum height (double-click to reset to optimum height)"
         onPointerDown={handleSpectrumHeightDown}
-        onDoubleClick={() => setSpectrumHeight(computeOptimumSpectrumHeight(bandScope))}
+        onDoubleClick={() =>
+          setSavedSpectrumHeights((prev) => {
+            const next = { ...prev };
+            delete next[activeBucket];
+            return next;
+          })
+        }
       />
 
       {/* Bottom Split: Network Matrix + AP Inspector */}
