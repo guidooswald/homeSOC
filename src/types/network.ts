@@ -204,6 +204,13 @@ export interface TrafficSample {
   tx_pps: number;
 }
 
+export interface CpuSample {
+  ts_ms: number;
+  total_pct: number;
+  user_pct: number;
+  kernel_pct: number;
+}
+
 export interface TrafficSnapshot {
   interface_name: string;
   window_secs: number;
@@ -217,6 +224,13 @@ export interface TrafficSnapshot {
   total_tx_bytes: number;
   link_speed_bps: number | null;
   samples: TrafficSample[];
+  current_cpu_pct?: number;
+  current_user_pct?: number;
+  current_kernel_pct?: number;
+  peak_cpu_pct?: number;
+  avg_cpu_pct?: number;
+  cpu_cores?: number;
+  cpu_samples?: CpuSample[];
 }
 
 export interface ProcessConnection {

@@ -3,12 +3,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::Utc;
-use windows_sys::Win32::Foundation::NO_ERROR;
+use windows_sys::Win32::Foundation::{FILETIME, NO_ERROR};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GetIfTable2, MIB_IF_TABLE2,
 };
+use windows_sys::Win32::System::Threading::GetSystemTimes;
 
-use crate::models::{TrafficSample, TrafficSnapshot};
+use crate::models::{CpuSample, TrafficSample, TrafficSnapshot};
 
 const MAX_HISTORY_SAMPLES: usize = 3600; // 1 hour at 1 Hz
 const MAX_CHART_POINTS: usize = 300;
@@ -40,15 +41,25 @@ struct PrevCounter {
     out_packets: u64,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CpuTimes {
+    pub idle: u64,
+    pub kernel: u64,
+    pub user: u64,
+}
+
 #[derive(Default)]
 struct TrafficState {
     prev: HashMap<String, PrevCounter>,
     history: HashMap<String, VecDeque<StoredSample>>,
     link_speeds: HashMap<String, u64>,
+    prev_cpu: Option<CpuTimes>,
+    cpu_history: VecDeque<CpuSample>,
 }
 
 pub struct TrafficMonitor {
     state: Mutex<TrafficState>,
+    cpu_cores: u32,
 }
 
 fn decode_utf16_z(buf: &[u16]) -> String {
@@ -99,8 +110,12 @@ pub fn read_interface_counters() -> Result<Vec<InterfaceCounter>, String> {
 
 impl TrafficMonitor {
     pub fn new() -> Self {
+        let cpu_cores = std::thread::available_parallelism()
+            .map(|n| n.get() as u32)
+            .unwrap_or(1);
         Self {
             state: Mutex::new(TrafficState::default()),
+            cpu_cores,
         }
     }
 
@@ -204,6 +219,46 @@ impl TrafficMonitor {
         }
     }
 
+    pub fn record_cpu_times(&self, now_ms: i64, times: CpuTimes) {
+        let Ok(mut guard) = self.state.lock() else {
+            return;
+        };
+
+        let Some(prev) = guard.prev_cpu else {
+            guard.prev_cpu = Some(times);
+            return;
+        };
+        guard.prev_cpu = Some(times);
+
+        // Windows GetSystemTimes reports lpKernelTime inclusive of lpIdleTime.
+        let d_idle = times.idle.saturating_sub(prev.idle);
+        let d_kernel = times.kernel.saturating_sub(prev.kernel);
+        let d_user = times.user.saturating_sub(prev.user);
+        let total = d_kernel.saturating_add(d_user);
+        if total == 0 {
+            return;
+        }
+
+        let kernel_busy = d_kernel.saturating_sub(d_idle);
+        let busy = d_user.saturating_add(kernel_busy);
+
+        let to_pct = |num: u64| -> f32 {
+            let raw = (num as f64 / total as f64) * 100.0;
+            ((raw.clamp(0.0, 100.0) * 10.0).round() / 10.0) as f32
+        };
+
+        let sample = CpuSample {
+            ts_ms: now_ms,
+            total_pct: to_pct(busy),
+            user_pct: to_pct(d_user),
+            kernel_pct: to_pct(kernel_busy),
+        };
+        guard.cpu_history.push_back(sample);
+        while guard.cpu_history.len() > MAX_HISTORY_SAMPLES {
+            guard.cpu_history.pop_front();
+        }
+    }
+
     pub fn snapshot(&self, interface_name: Option<&str>, window_secs: u64) -> TrafficSnapshot {
         let clamped_window = window_secs.clamp(60, 3600);
         let requested = interface_name
@@ -212,7 +267,7 @@ impl TrafficMonitor {
             .unwrap_or("ALL");
 
         let Ok(guard) = self.state.lock() else {
-            return empty_snapshot(requested, clamped_window);
+            return empty_snapshot(requested, clamped_window, self.cpu_cores, CpuSummary::default());
         };
 
         let resolved_key = if requested.eq_ignore_ascii_case("ALL") {
@@ -228,16 +283,18 @@ impl TrafficMonitor {
                 .unwrap_or_else(|| requested.to_string())
         };
 
+        let now_ms = Utc::now().timestamp_millis();
+        let cutoff_ms = now_ms - (clamped_window as i64 * 1000);
+        let cpu = collect_cpu_summary(&guard.cpu_history, cutoff_ms);
+
         let link_speed_bps = guard.link_speeds.get(&resolved_key).copied();
         let Some(queue) = guard.history.get(&resolved_key) else {
             return TrafficSnapshot {
                 link_speed_bps,
-                ..empty_snapshot(&resolved_key, clamped_window)
+                ..empty_snapshot(&resolved_key, clamped_window, self.cpu_cores, cpu)
             };
         };
 
-        let now_ms = Utc::now().timestamp_millis();
-        let cutoff_ms = now_ms - (clamped_window as i64 * 1000);
         let windowed: Vec<&StoredSample> = queue
             .iter()
             .filter(|s| s.sample.ts_ms >= cutoff_ms)
@@ -246,7 +303,7 @@ impl TrafficMonitor {
         if windowed.is_empty() {
             return TrafficSnapshot {
                 link_speed_bps,
-                ..empty_snapshot(&resolved_key, clamped_window)
+                ..empty_snapshot(&resolved_key, clamped_window, self.cpu_cores, cpu)
             };
         }
 
@@ -278,6 +335,13 @@ impl TrafficMonitor {
             total_tx_bytes,
             link_speed_bps,
             samples,
+            current_cpu_pct: cpu.current_cpu_pct,
+            current_user_pct: cpu.current_user_pct,
+            current_kernel_pct: cpu.current_kernel_pct,
+            peak_cpu_pct: cpu.peak_cpu_pct,
+            avg_cpu_pct: cpu.avg_cpu_pct,
+            cpu_cores: self.cpu_cores,
+            cpu_samples: cpu.cpu_samples,
         }
     }
 }
@@ -288,7 +352,46 @@ impl Default for TrafficMonitor {
     }
 }
 
-fn empty_snapshot(name: &str, window_secs: u64) -> TrafficSnapshot {
+#[derive(Default)]
+struct CpuSummary {
+    current_cpu_pct: f32,
+    current_user_pct: f32,
+    current_kernel_pct: f32,
+    peak_cpu_pct: f32,
+    avg_cpu_pct: f32,
+    cpu_samples: Vec<CpuSample>,
+}
+
+fn collect_cpu_summary(history: &VecDeque<CpuSample>, cutoff_ms: i64) -> CpuSummary {
+    let windowed: Vec<CpuSample> = history
+        .iter()
+        .filter(|s| s.ts_ms >= cutoff_ms)
+        .cloned()
+        .collect();
+    if windowed.is_empty() {
+        return CpuSummary::default();
+    }
+
+    let last = windowed.last().cloned().expect("non-empty windowed slice");
+    let peak_cpu_pct = windowed
+        .iter()
+        .map(|s| s.total_pct)
+        .fold(0.0_f32, f32::max);
+    let sum_pct: f64 = windowed.iter().map(|s| s.total_pct as f64).sum();
+    let avg_cpu_pct = ((sum_pct / windowed.len() as f64) * 10.0).round() as f32 / 10.0;
+    let cpu_samples = downsample_cpu_max(windowed, MAX_CHART_POINTS);
+
+    CpuSummary {
+        current_cpu_pct: last.total_pct,
+        current_user_pct: last.user_pct,
+        current_kernel_pct: last.kernel_pct,
+        peak_cpu_pct,
+        avg_cpu_pct,
+        cpu_samples,
+    }
+}
+
+fn empty_snapshot(name: &str, window_secs: u64, cpu_cores: u32, cpu: CpuSummary) -> TrafficSnapshot {
     TrafficSnapshot {
         interface_name: name.to_string(),
         window_secs,
@@ -302,6 +405,13 @@ fn empty_snapshot(name: &str, window_secs: u64) -> TrafficSnapshot {
         total_tx_bytes: 0,
         link_speed_bps: None,
         samples: Vec::new(),
+        current_cpu_pct: cpu.current_cpu_pct,
+        current_user_pct: cpu.current_user_pct,
+        current_kernel_pct: cpu.current_kernel_pct,
+        peak_cpu_pct: cpu.peak_cpu_pct,
+        avg_cpu_pct: cpu.avg_cpu_pct,
+        cpu_cores,
+        cpu_samples: cpu.cpu_samples,
     }
 }
 
@@ -336,15 +446,79 @@ fn downsample_max(items: &[&StoredSample], max_points: usize) -> Vec<TrafficSamp
     out
 }
 
+fn downsample_cpu_max(samples: Vec<CpuSample>, max_points: usize) -> Vec<CpuSample> {
+    if samples.len() <= max_points || max_points == 0 {
+        return samples;
+    }
+
+    let n = samples.len();
+    let mut out = Vec::with_capacity(max_points);
+    for bucket in 0..max_points {
+        let start = (bucket * n) / max_points;
+        let end = (((bucket + 1) * n) / max_points).max(start + 1).min(n);
+        let slice = &samples[start..end];
+        let peak = slice
+            .iter()
+            .max_by(|a, b| a.total_pct.total_cmp(&b.total_pct))
+            .expect("non-empty bucket");
+        let ts_ms = slice[slice.len() - 1].ts_ms;
+        out.push(CpuSample {
+            ts_ms,
+            total_pct: peak.total_pct,
+            user_pct: peak.user_pct,
+            kernel_pct: peak.kernel_pct,
+        });
+    }
+    out
+}
+
+#[inline]
+fn filetime_to_u64(ft: FILETIME) -> u64 {
+    ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
+}
+
+pub fn read_system_cpu_times() -> Result<CpuTimes, String> {
+    let mut idle = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut kernel = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut user = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let ok = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
+    if ok == 0 {
+        return Err("GetSystemTimes failed".to_string());
+    }
+    Ok(CpuTimes {
+        idle: filetime_to_u64(idle),
+        kernel: filetime_to_u64(kernel),
+        user: filetime_to_u64(user),
+    })
+}
+
 pub fn start_background_sampler(monitor: Arc<TrafficMonitor>) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
         loop {
             interval.tick().await;
             let mon = monitor.clone();
-            if let Ok(Ok(counters)) = tokio::task::spawn_blocking(read_interface_counters).await {
+            if let Ok((counters_res, cpu_res)) = tokio::task::spawn_blocking(|| {
+                (read_interface_counters(), read_system_cpu_times())
+            })
+            .await
+            {
                 let now_ms = Utc::now().timestamp_millis();
-                mon.record_counters(now_ms, &counters);
+                if let Ok(counters) = counters_res {
+                    mon.record_counters(now_ms, &counters);
+                }
+                if let Ok(cpu_times) = cpu_res {
+                    mon.record_cpu_times(now_ms, cpu_times);
+                }
             }
         }
     });
@@ -398,5 +572,44 @@ mod tests {
             !counters.is_empty(),
             "expected at least one active non-loopback interface"
         );
+    }
+
+    #[test]
+    fn computes_cpu_utilization_from_system_times_deltas() {
+        let mon = TrafficMonitor::new();
+        let t0 = Utc::now().timestamp_millis() - 2_000;
+
+        // First call establishes baseline only.
+        mon.record_cpu_times(
+            t0,
+            CpuTimes {
+                idle: 1_000,
+                kernel: 1_500, // kernel includes 1000 idle -> 500 kernel busy
+                user: 500,
+            },
+        );
+        // Delta: +700 idle, +800 kernel (so 100 kernel busy), +200 user => total 1000, busy 300 (30.0%)
+        mon.record_cpu_times(
+            t0 + 1_000,
+            CpuTimes {
+                idle: 1_700,
+                kernel: 2_300,
+                user: 700,
+            },
+        );
+
+        let snap = mon.snapshot(None, 300);
+        assert_eq!(snap.cpu_samples.len(), 1);
+        assert!((snap.current_cpu_pct - 30.0).abs() < 0.05);
+        assert!((snap.current_user_pct - 20.0).abs() < 0.05);
+        assert!((snap.current_kernel_pct - 10.0).abs() < 0.05);
+        assert!((snap.peak_cpu_pct - 30.0).abs() < 0.05);
+        assert!(snap.cpu_cores >= 1);
+    }
+
+    #[test]
+    fn reads_live_windows_system_cpu_times() {
+        let times = read_system_cpu_times().expect("GetSystemTimes should succeed on Windows");
+        assert!(times.kernel >= times.idle);
     }
 }

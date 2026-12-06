@@ -723,6 +723,18 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     title: "TRAFFIC INTERFACE SCOPE",
     body: "Toggle between the currently selected adapter in --iface and an aggregate across all active hardware NICs.",
   },
+  hostCpu: {
+    title: "HOST CPU UTILIZATION",
+    body: "1-second Windows GetSystemTimes CPU load monitor across all logical processor cores, sharing the selected time window.",
+  },
+  cpuTotal: {
+    title: "TOTAL CPU UTILIZATION",
+    body: "Combined non-idle CPU time (user space + kernel/system) averaged across all logical cores, with window peak and average.",
+  },
+  cpuBreakdown: {
+    title: "USER / SYSTEM CPU SPLIT",
+    body: "Breaks current CPU utilization into user-mode application threads (USR) and Windows kernel/driver/interrupt execution (SYS).",
+  },
   viewLan: {
     title: "VIEW :: LAN HOSTS",
     body: "Scan and inspect devices on your local subnet (ARP, ICMP, mDNS, SSDP, NetBIOS, ports, and trust classification).",

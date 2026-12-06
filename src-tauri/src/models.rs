@@ -209,6 +209,14 @@ pub struct TrafficSample {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CpuSample {
+    pub ts_ms: i64,
+    pub total_pct: f32,
+    pub user_pct: f32,
+    pub kernel_pct: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrafficSnapshot {
     pub interface_name: String,
     pub window_secs: u64,
@@ -222,6 +230,20 @@ pub struct TrafficSnapshot {
     pub total_tx_bytes: u64,
     pub link_speed_bps: Option<u64>,
     pub samples: Vec<TrafficSample>,
+    #[serde(default)]
+    pub current_cpu_pct: f32,
+    #[serde(default)]
+    pub current_user_pct: f32,
+    #[serde(default)]
+    pub current_kernel_pct: f32,
+    #[serde(default)]
+    pub peak_cpu_pct: f32,
+    #[serde(default)]
+    pub avg_cpu_pct: f32,
+    #[serde(default)]
+    pub cpu_cores: u32,
+    #[serde(default)]
+    pub cpu_samples: Vec<CpuSample>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
