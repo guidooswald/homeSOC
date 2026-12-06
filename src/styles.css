@@ -2629,3 +2629,51 @@ body,
   border: 1px solid rgba(124, 179, 105, 0.35);
   font-size: 11px;
 }
+
+.wifi-scan-btn {
+  position: relative;
+  overflow: hidden;
+  min-width: 116px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.wifi-scan-btn.is-scanning {
+  border-color: var(--accent-bright);
+  background: rgba(229, 159, 60, 0.24);
+  color: var(--accent-bright);
+}
+
+.wifi-scan-progress-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(229, 159, 60, 0.22);
+  border-bottom: 2px solid var(--accent-bright);
+  pointer-events: none;
+}
+
+.wifi-scan-btn-label {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.wifi-spin-icon {
+  display: inline-block;
+  animation: wifi-spin 0.85s linear infinite;
+}
+
+@keyframes wifi-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}

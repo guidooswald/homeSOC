@@ -381,9 +381,15 @@ export function App() {
   const [wifiSnapshot, setWifiSnapshot] = useState<WifiScanSnapshot | null>(null);
   const [wifiError, setWifiError] = useState<string | null>(null);
   const [wifiScanning, setWifiScanning] = useState(false);
+  const [wifiNextScanAtMs, setWifiNextScanAtMs] = useState<number | null>(null);
   const [selectedWifiBssid, setSelectedWifiBssid] = useState<string | null>(null);
   const [wifiSignalHistory, setWifiSignalHistory] = useState<Record<string, WifiRssiSample[]>>({});
   const wifiInFlightRef = useRef(false);
+  const wifiPollTimerRef = useRef<number | null>(null);
+  const activeViewRef = useRef(activeView);
+  activeViewRef.current = activeView;
+  const wifiScanModeRef = useRef(wifiScanMode);
+  wifiScanModeRef.current = wifiScanMode;
   const wifiSeenCacheRef = useRef<
     Map<string, { entry: WifiNetworkEntry; lastSeenMs: number }>
   >(new Map());
@@ -556,10 +562,12 @@ export function App() {
     }
   }, [wifiInspectorWidth]);
 
-  const runWifiScan = useCallback(async (active: boolean, waitMs: number, showBusy: boolean) => {
+  const runWifiScan = useCallback(async (active: boolean, waitMs: number) => {
     if (wifiInFlightRef.current) return;
     wifiInFlightRef.current = true;
-    if (showBusy) setWifiScanning(true);
+    setWifiScanning(true);
+    setWifiNextScanAtMs(null);
+    const startedAt = Date.now();
     try {
       const rawSnap = await scanWifi(active, waitMs);
       const nowMs = Date.now();
@@ -605,6 +613,7 @@ export function App() {
           ...rawSnap,
           retention_secs: 60,
           networks: mergedNetworks,
+          status_note: mergedNetworks.length > 0 ? null : rawSnap.status_note,
         };
       }
 
@@ -635,29 +644,50 @@ export function App() {
     } catch (err) {
       setWifiError(err instanceof Error ? err.message : String(err));
     } finally {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 220) {
+        await new Promise((resolve) => window.setTimeout(resolve, 220 - elapsed));
+      }
       wifiInFlightRef.current = false;
-      if (showBusy) setWifiScanning(false);
+      setWifiScanning(false);
+
+      if (wifiPollTimerRef.current !== null) {
+        window.clearTimeout(wifiPollTimerRef.current);
+        wifiPollTimerRef.current = null;
+      }
+
+      const mode = wifiScanModeRef.current;
+      if (activeViewRef.current === "wifi" && mode !== "once") {
+        const intervalMs = mode === "1s" ? 1000 : mode === "5s" ? 5000 : 10000;
+        setWifiNextScanAtMs(Date.now() + intervalMs);
+        wifiPollTimerRef.current = window.setTimeout(() => {
+          wifiPollTimerRef.current = null;
+          void runWifiScan(true, 0);
+        }, intervalMs);
+      } else {
+        setWifiNextScanAtMs(null);
+      }
     }
   }, []);
 
   useEffect(() => {
-    if (activeView !== "wifi") return;
+    if (wifiPollTimerRef.current !== null) {
+      window.clearTimeout(wifiPollTimerRef.current);
+      wifiPollTimerRef.current = null;
+    }
 
-    // Populate on entry if no data yet or starting active polling
-    void runWifiScan(true, wifiSnapshot ? 0 : 900, !wifiSnapshot);
-
-    if (wifiScanMode === "once") {
+    if (activeView !== "wifi") {
+      setWifiNextScanAtMs(null);
       return;
     }
 
-    const intervalMs =
-      wifiScanMode === "1s" ? 1000 : wifiScanMode === "5s" ? 5000 : 10000;
-    const id = window.setInterval(() => {
-      void runWifiScan(true, 0, false);
-    }, intervalMs);
+    void runWifiScan(true, wifiSnapshot ? 0 : 900);
 
     return () => {
-      window.clearInterval(id);
+      if (wifiPollTimerRef.current !== null) {
+        window.clearTimeout(wifiPollTimerRef.current);
+        wifiPollTimerRef.current = null;
+      }
     };
   }, [activeView, wifiScanMode, runWifiScan]);
 
@@ -1389,9 +1419,17 @@ export function App() {
           snapshot={wifiSnapshot}
           error={wifiError}
           scanning={wifiScanning}
+          nextScanAtMs={wifiNextScanAtMs}
           scanMode={wifiScanMode}
           onScanModeChange={setWifiScanMode}
-          onScanNow={() => void runWifiScan(true, 1200, true)}
+          onScanNow={() => {
+            if (wifiPollTimerRef.current !== null) {
+              window.clearTimeout(wifiPollTimerRef.current);
+              wifiPollTimerRef.current = null;
+            }
+            setWifiNextScanAtMs(null);
+            void runWifiScan(true, 1200);
+          }}
           selectedBssid={selectedWifiBssid}
           onSelectBssid={setSelectedWifiBssid}
           signalHistory={wifiSignalHistory}

@@ -1382,27 +1382,19 @@ mod win_impl {
                 .unwrap_or(0);
             let primary_guid = adapters[primary_idx].0;
 
-            // Trigger active WlanScan when requested, throttled so 1s polling stays silky-smooth
+            // If caller requested a blocking probe (wait_ms > 0), trigger WlanScan BEFORE reading
+            // so the sleep captures fresh beacons. During continuous polling (wait_ms == 0), read
+            // the completed BSS list FIRST and trigger the next background WlanScan AFTER reading
+            // so the driver doesn't flush its cache mid-read.
             let mut scan_triggered = false;
-            if active_scan {
-                let should_trigger = {
-                    let guard = last_active_scan_lock().lock().ok();
-                    match guard.as_deref() {
-                        Some(Some(prev)) => wait_ms > 0 || prev.elapsed().as_millis() >= 3500,
-                        _ => true,
+            if active_scan && wait_ms > 0 {
+                let scan_rc = WlanScan(client.0, &primary_guid, null(), null(), null());
+                if scan_rc == ERROR_SUCCESS {
+                    scan_triggered = true;
+                    if let Ok(mut guard) = last_active_scan_lock().lock() {
+                        *guard = Some(Instant::now());
                     }
-                };
-                if should_trigger {
-                    let scan_rc = WlanScan(client.0, &primary_guid, null(), null(), null());
-                    if scan_rc == ERROR_SUCCESS {
-                        scan_triggered = true;
-                        if let Ok(mut guard) = last_active_scan_lock().lock() {
-                            *guard = Some(Instant::now());
-                        }
-                        if wait_ms > 0 {
-                            std::thread::sleep(std::time::Duration::from_millis(wait_ms.min(2500)));
-                        }
-                    }
+                    std::thread::sleep(std::time::Duration::from_millis(wait_ms.min(2500)));
                 }
             }
 
@@ -1688,8 +1680,33 @@ mod win_impl {
                 adapters.into_iter().map(|(_, a)| a).collect();
             let primary_adapter = adapter_infos.get(primary_idx).cloned();
 
+            if active_scan && wait_ms == 0 {
+                let should_trigger = {
+                    let guard = last_active_scan_lock().lock().ok();
+                    match guard.as_deref() {
+                        Some(Some(prev)) => prev.elapsed().as_millis() >= 3500,
+                        _ => true,
+                    }
+                };
+                if should_trigger {
+                    let scan_rc = WlanScan(client.0, &primary_guid, null(), null(), null());
+                    if scan_rc == ERROR_SUCCESS {
+                        scan_triggered = true;
+                        if let Ok(mut guard) = last_active_scan_lock().lock() {
+                            *guard = Some(Instant::now());
+                        }
+                    }
+                }
+            }
+
             let status_note = if networks.is_empty() {
-                Some("No visible Wi-Fi networks returned by driver cache. Click [↻ SCAN NOW] to force an active beacon probe.".to_string())
+                if bss_rc != ERROR_SUCCESS {
+                    Some(format!(
+                        "WlanGetNetworkBssList returned Win32 error {bss_rc}. Ensure Location permissions and Wi-Fi radio are enabled."
+                    ))
+                } else {
+                    Some("No visible Wi-Fi networks returned by driver cache. Click [↻ SCAN NOW] to force an active beacon probe.".to_string())
+                }
             } else {
                 None
             };

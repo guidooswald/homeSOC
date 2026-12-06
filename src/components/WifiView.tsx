@@ -60,6 +60,7 @@ interface WifiViewProps {
   snapshot: WifiScanSnapshot | null;
   error: string | null;
   scanning: boolean;
+  nextScanAtMs: number | null;
   scanMode: WifiScanMode;
   onScanModeChange: (mode: WifiScanMode) => void;
   onScanNow: () => void;
@@ -875,6 +876,7 @@ export function WifiView({
   snapshot,
   error,
   scanning,
+  nextScanAtMs,
   scanMode,
   onScanModeChange,
   onScanNow,
@@ -891,6 +893,18 @@ export function WifiView({
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<WifiSortKey>("signal");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (scanMode === "once" || scanning || nextScanAtMs === null) {
+      return;
+    }
+    setCountdownNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setCountdownNowMs(Date.now());
+    }, 50);
+    return () => window.clearInterval(id);
+  }, [scanMode, scanning, nextScanAtMs]);
 
   const wifiViewRef = useRef<HTMLDivElement | null>(null);
   const bandCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -1371,15 +1385,58 @@ export function WifiView({
             </div>
           </TuiTooltip>
 
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={onScanNow}
-            disabled={scanning}
-            title="Trigger active 802.11 probe scan immediately"
-          >
-            {scanning ? "[SCANNING...]" : "[↻ SCAN NOW]"}
-          </button>
+          {(() => {
+            const intervalMs =
+              scanMode === "1s" ? 1000 : scanMode === "5s" ? 5000 : 10000;
+            const remainingMs =
+              !scanning && scanMode !== "once" && nextScanAtMs !== null
+                ? Math.max(0, nextScanAtMs - countdownNowMs)
+                : 0;
+            const progressPct =
+              !scanning && scanMode !== "once" && nextScanAtMs !== null
+                ? Math.max(0, Math.min(100, (remainingMs / intervalMs) * 100))
+                : 0;
+
+            return (
+              <button
+                type="button"
+                className={`btn btn-sm btn-primary wifi-scan-btn ${
+                  scanning ? "is-scanning" : ""
+                }`}
+                onClick={onScanNow}
+                disabled={scanning}
+                title={
+                  scanning
+                    ? "802.11 Wi-Fi scan currently running..."
+                    : scanMode === "once"
+                      ? "Trigger active 802.11 probe scan immediately"
+                      : `Next auto-scan in ${(remainingMs / 1000).toFixed(1)}s — click to scan now`
+                }
+              >
+                {progressPct > 0 && (
+                  <span
+                    className="wifi-scan-progress-fill"
+                    style={{ width: `${progressPct.toFixed(1)}%` }}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="wifi-scan-btn-label">
+                  {scanning ? (
+                    <>
+                      <span className="wifi-spin-icon" aria-hidden="true">
+                        ↻
+                      </span>
+                      SCANNING...
+                    </>
+                  ) : scanMode !== "once" && nextScanAtMs !== null ? (
+                    `[↻ SCAN ${(remainingMs / 1000).toFixed(1)}s]`
+                  ) : (
+                    "[↻ SCAN NOW]"
+                  )}
+                </span>
+              </button>
+            );
+          })()}
 
           <span className="muted" style={{ fontSize: 10.5, whiteSpace: "nowrap" }}>
             {scanMode === "once" ? "◆ 1-TIME" : `● LIVE ${scanMode.toUpperCase()}`}
