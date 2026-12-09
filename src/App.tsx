@@ -19,6 +19,7 @@ import {
   getTrafficHistory,
   importInventory,
   listInterfaces,
+  saveJsonFileNative,
   scanWifi,
   setWindowTheme,
   startDeepInvestigation,
@@ -1312,13 +1313,27 @@ export function App() {
         inventory: savedInventory,
         scan_devices: devices,
       };
-      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      const jsonText = JSON.stringify(payload, null, 2);
+      const defaultName = `homesoc-backup-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
+
+      if (getRuntimeMode() === "tauri") {
+        const savedPath = await saveJsonFileNative(defaultName, jsonText);
+        if (!savedPath) {
+          return;
+        }
+        setNotice(
+          `Exported ${savedInventory.length} inventory record(s) and ${devices.length} scanned device(s) to ${savedPath}.`
+        );
+        return;
+      }
+
+      const blob = new Blob([jsonText], {
         type: "application/json",
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `homesoc-backup-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
+      a.download = defaultName;
       a.click();
       URL.revokeObjectURL(url);
       setNotice(

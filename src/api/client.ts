@@ -295,3 +295,16 @@ export async function openUrlInBrowser(
     body: JSON.stringify({ url, browser_id: browserId, incognito }),
   });
 }
+
+export async function saveJsonFileNative(
+  defaultName: string,
+  content: string
+): Promise<string | null> {
+  if (!isTauri()) {
+    throw new Error("saveJsonFileNative is only available in the native app");
+  }
+  return invoke<string | null>("save_json_file", {
+    defaultName,
+    content,
+  });
+}

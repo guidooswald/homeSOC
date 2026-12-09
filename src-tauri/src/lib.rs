@@ -333,6 +333,99 @@ async fn open_url_in_browser(
         .map_err(|e| format!("Failed to launch browser task: {e}"))?
 }
 
+#[cfg(target_os = "windows")]
+fn show_windows_save_json_dialog(
+    hwnd_raw: usize,
+    default_name: &str,
+) -> Result<Option<std::path::PathBuf>, String> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        CommDlgExtendedError, GetSaveFileNameW, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
+        OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
+
+    let mut file_buf = vec![0u16; 1024];
+    let clean_name: String = default_name
+        .chars()
+        .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
+        .collect();
+    let initial: Vec<u16> = clean_name.encode_utf16().collect();
+    let copy_len = initial.len().min(file_buf.len() - 1);
+    file_buf[..copy_len].copy_from_slice(&initial[..copy_len]);
+
+    let filter: Vec<u16> = "JSON Files (*.json)\0*.json\0All Files (*.*)\0*.*\0\0"
+        .encode_utf16()
+        .collect();
+    let title: Vec<u16> = "Export HomeSOC Inventory & Scan JSON\0"
+        .encode_utf16()
+        .collect();
+    let def_ext: Vec<u16> = "json\0".encode_utf16().collect();
+
+    let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+    ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    ofn.hwndOwner = hwnd_raw as *mut core::ffi::c_void;
+    ofn.lpstrFilter = filter.as_ptr();
+    ofn.lpstrFile = file_buf.as_mut_ptr();
+    ofn.nMaxFile = file_buf.len() as u32;
+    ofn.lpstrTitle = title.as_ptr();
+    ofn.lpstrDefExt = def_ext.as_ptr();
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+    let ok = unsafe { GetSaveFileNameW(&mut ofn) };
+    if ok == 0 {
+        let err = unsafe { CommDlgExtendedError() };
+        if err == 0 {
+            return Ok(None);
+        }
+        return Err(format!("Save dialog failed (code 0x{err:X})"));
+    }
+
+    let len = file_buf
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(file_buf.len());
+    let path_str = String::from_utf16_lossy(&file_buf[..len]);
+    if path_str.trim().is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(std::path::PathBuf::from(path_str)))
+    }
+}
+
+#[tauri::command]
+async fn save_json_file(
+    app: AppHandle,
+    default_name: String,
+    content: String,
+) -> Result<Option<String>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let hwnd_raw = app
+            .get_webview_window("main")
+            .and_then(|w| w.hwnd().ok())
+            .map(|h| h.0 as usize)
+            .unwrap_or(0);
+
+        let chosen = tokio::task::spawn_blocking(move || {
+            show_windows_save_json_dialog(hwnd_raw, &default_name)
+        })
+        .await
+        .map_err(|e| format!("Failed to open save dialog: {e}"))??;
+
+        let Some(path) = chosen else {
+            return Ok(None);
+        };
+
+        std::fs::write(&path, content.as_bytes())
+            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+        Ok(Some(path.to_string_lossy().to_string()))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, default_name, content);
+        Err("Native save dialog is only supported on Windows".to_string())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[allow(deprecated)]
 pub fn run() {
@@ -406,6 +499,7 @@ pub fn run() {
             set_window_theme,
             list_installed_browsers,
             open_url_in_browser,
+            save_json_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeSOC Tauri application");
