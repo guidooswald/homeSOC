@@ -23,7 +23,7 @@ use crate::models::{
     StoredDeviceRecord, TrafficSnapshot, WifiScanSnapshot,
 };
 use crate::process_traffic::{
-    start_process_traffic_monitor, ProcessTrafficMonitor, TrafficFilterMode,
+    start_process_traffic_monitor, ProcessTrafficGuard, ProcessTrafficMonitor, TrafficFilterMode,
 };
 use crate::store::InventoryStore;
 use crate::traffic::{start_background_sampler, TrafficMonitor};
@@ -35,6 +35,7 @@ pub struct AppState {
     pub traffic: Arc<TrafficMonitor>,
     pub process_traffic: Arc<ProcessTrafficMonitor>,
     pub dhcp_monitor: Arc<DhcpMonitor>,
+    pub _process_traffic_guard: ProcessTrafficGuard,
 }
 
 #[tauri::command]
@@ -208,12 +209,15 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| PathBuf::from("."));
+            let rt_handle = tauri::async_runtime::handle();
+            let _rt_guard = rt_handle.inner().enter();
             let traffic = Arc::new(TrafficMonitor::new());
             start_background_sampler(traffic.clone());
             let process_traffic = Arc::new(ProcessTrafficMonitor::new());
-            let _etw_guard = start_process_traffic_monitor(process_traffic.clone());
+            let process_traffic_guard = start_process_traffic_monitor(process_traffic.clone());
             let dhcp_monitor = DhcpMonitor::load_from_dir(data_dir.clone());
             start_dhcp_listener(dhcp_monitor.clone());
+            drop(_rt_guard);
             app.manage(AppState {
                 active_cancel: Mutex::new(None),
                 store_lock: Mutex::new(()),
@@ -221,6 +225,7 @@ pub fn run() {
                 traffic,
                 process_traffic,
                 dhcp_monitor,
+                _process_traffic_guard: process_traffic_guard,
             });
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
