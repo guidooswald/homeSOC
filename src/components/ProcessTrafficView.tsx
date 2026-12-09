@@ -25,6 +25,7 @@ import { useUrlOpener } from "../context/UrlOpenContext";
 
 type ProcFilterKey = "all" | "active" | "established" | "listening";
 type ProcSortKey = "traffic5m" | "live" | "name" | "sockets";
+type SocketSortKey = "proto" | "state" | "local" | "remote" | "traffic" | "lastSeen";
 type SortDir = "asc" | "desc";
 
 const WINDOW_OPTIONS: { secs: TrafficWindow; label: string }[] = [
@@ -597,6 +598,9 @@ export function ProcessTrafficView({
   const [filter, setFilter] = useState<ProcFilterKey>("all");
   const [sortBy, setSortBy] = useState<ProcSortKey>("traffic5m");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [socketSearch, setSocketSearch] = useState("");
+  const [socketSortBy, setSocketSortBy] = useState<SocketSortKey>("lastSeen");
+  const [socketSortDir, setSocketSortDir] = useState<SortDir>("desc");
   const [selectedPid, setSelectedPid] = useState<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Map<number, HTMLTableRowElement>>(new Map());
@@ -620,6 +624,20 @@ export function ProcessTrafficView({
 
   const sortArrow = (key: ProcSortKey) =>
     sortBy === key ? (sortDir === "desc" ? " ▼" : " ▲") : "";
+
+  const handleSocketSortClick = (key: SocketSortKey) => {
+    if (key === socketSortBy) {
+      setSocketSortDir((prev) => (prev === "desc" ? "asc" : "desc"));
+    } else {
+      setSocketSortBy(key);
+      setSocketSortDir(
+        key === "traffic" || key === "lastSeen" ? "desc" : "asc"
+      );
+    }
+  };
+
+  const socketSortArrow = (key: SocketSortKey) =>
+    socketSortBy === key ? (socketSortDir === "desc" ? " ▼" : " ▲") : "";
 
   const allProcs = snapshot?.processes ?? [];
 
@@ -1204,110 +1222,256 @@ export function ProcessTrafficView({
                 </div>
               ) : (
                 <>
-                  <div className="ip-legend">
-                    <span className="muted">IP SCOPE:</span>
-                    <span className="ip-self">■ SELF / LOOPBACK</span>
-                    <span className="ip-lan">■ LOCAL LAN</span>
-                    <span className="ip-external">■ EXTERNAL</span>
-                  </div>
-                  <div className="proc-conn-wrap">
-                    <table className="proc-conn-table">
-                      <thead>
-                        <tr>
-                          <th>PROTO</th>
-                          <th>STATE</th>
-                          <th>LOCAL</th>
-                          <th>REMOTE</th>
-                          <th className="text-right">TRAFFIC</th>
-                          <th className="text-right">LAST SEEN</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedProc.connections.map((conn, idx) => {
-                          const lanMatch = conn.remote_addr
-                            ? lanByIp.get(conn.remote_addr)
-                            : undefined;
-                          const isClosed = conn.active === false;
-                          return (
-                            <tr
-                              key={`${conn.protocol}-${conn.local_port}-${conn.remote_addr ?? "none"}-${conn.remote_port ?? 0}-${idx}`}
-                              className={isClosed ? "proc-conn-closed" : undefined}
-                            >
-                              <td className="mono-strong proc-col-nowrap">{conn.protocol}</td>
-                              <td className="proc-col-nowrap">
-                                <span
-                                  className={
-                                    isClosed
-                                      ? "muted"
-                                      : conn.state === "ESTABLISHED"
-                                        ? "proc-state-est"
-                                        : conn.state === "LISTEN"
-                                          ? "proc-state-listen"
-                                          : "muted"
-                                  }
-                                >
-                                  {isClosed ? `CLOSED (${conn.state})` : conn.state}
-                                </span>
-                              </td>
-                              <td className="proc-col-nowrap">
-                                <ColoredEndpoint
-                                  addr={conn.local_addr}
-                                  port={conn.local_port}
-                                  selfIps={selfIps}
-                                />
-                              </td>
-                              <td>
-                                <div>
-                                  <ColoredEndpoint
-                                    addr={conn.remote_addr}
-                                    port={conn.remote_port}
-                                    selfIps={selfIps}
-                                    clickable
-                                  />
-                                  {lanMatch && (
-                                    <span className="proc-lan-tag">
-                                      [LAN: {lanMatch.display_name}]
-                                    </span>
-                                  )}
-                                </div>
-                                {conn.remote_hostname && (
-                                  <div
-                                    className="proc-remote-host"
-                                    title={conn.remote_hostname}
-                                  >
-                                    {conn.remote_hostname}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="text-right proc-col-nowrap">
-                                {(conn.rx_bytes ?? 0) > 0 || (conn.tx_bytes ?? 0) > 0 ? (
-                                  <div>
-                                    <div className="traffic-in">
-                                      ▼{formatBytes(conn.rx_bytes ?? 0)}
-                                    </div>
-                                    <div className="traffic-out">
-                                      ▲{formatBytes(conn.tx_bytes ?? 0)}
-                                    </div>
-                                  </div>
-                                ) : (
-                                  <span className="muted">—</span>
-                                )}
-                              </td>
-                              <td className="text-right proc-col-nowrap">
-                                {isClosed ? (
-                                  <span className="muted">
-                                    {formatLastSeenAgo(conn.last_seen_ms, snapshot?.now_ms)}
-                                  </span>
-                                ) : (
-                                  <span className="proc-state-est">OPEN</span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  {(() => {
+                    const q = socketSearch.trim().toLowerCase();
+                    const filteredConns = selectedProc.connections.filter((conn) => {
+                      if (!q) return true;
+                      const lanMatch = conn.remote_addr ? lanByIp.get(conn.remote_addr) : undefined;
+                      const isClosed = conn.active === false;
+                      const hay = [
+                        conn.protocol,
+                        isClosed ? `closed ${conn.state}` : `${conn.state} open`,
+                        conn.local_addr,
+                        String(conn.local_port),
+                        `${conn.local_addr}:${conn.local_port}`,
+                        conn.remote_addr ?? "",
+                        conn.remote_port !== null ? String(conn.remote_port) : "",
+                        conn.remote_addr && conn.remote_port !== null
+                          ? `${conn.remote_addr}:${conn.remote_port}`
+                          : "",
+                        conn.remote_hostname ?? "",
+                        lanMatch?.display_name ?? "",
+                      ]
+                        .join(" ")
+                        .toLowerCase();
+                      return hay.includes(q);
+                    });
+                    const dir = socketSortDir === "desc" ? -1 : 1;
+                    const sortedConns = [...filteredConns].sort((a, b) => {
+                      let cmp = 0;
+                      if (socketSortBy === "proto") {
+                        cmp = a.protocol.localeCompare(b.protocol);
+                      } else if (socketSortBy === "state") {
+                        const sa = `${a.active === false ? "CLOSED " : ""}${a.state}`;
+                        const sb = `${b.active === false ? "CLOSED " : ""}${b.state}`;
+                        cmp = sa.localeCompare(sb);
+                      } else if (socketSortBy === "local") {
+                        cmp =
+                          a.local_addr.localeCompare(b.local_addr) ||
+                          a.local_port - b.local_port;
+                      } else if (socketSortBy === "remote") {
+                        const ra = a.remote_hostname || a.remote_addr || "";
+                        const rb = b.remote_hostname || b.remote_addr || "";
+                        cmp =
+                          ra.localeCompare(rb) ||
+                          (a.remote_port ?? 0) - (b.remote_port ?? 0);
+                      } else if (socketSortBy === "traffic") {
+                        const ta = (a.rx_bytes ?? 0) + (a.tx_bytes ?? 0);
+                        const tb = (b.rx_bytes ?? 0) + (b.tx_bytes ?? 0);
+                        cmp = ta - tb;
+                      } else {
+                        const la = a.active !== false ? Number.MAX_SAFE_INTEGER : (a.last_seen_ms ?? 0);
+                        const lb = b.active !== false ? Number.MAX_SAFE_INTEGER : (b.last_seen_ms ?? 0);
+                        cmp = la - lb;
+                        if (cmp === 0) {
+                          cmp =
+                            (a.rx_bytes ?? 0) +
+                            (a.tx_bytes ?? 0) -
+                            ((b.rx_bytes ?? 0) + (b.tx_bytes ?? 0));
+                        }
+                      }
+                      if (cmp !== 0) return cmp * dir;
+                      return (a.local_port - b.local_port) * dir;
+                    });
+
+                    return (
+                      <>
+                        <div className="proc-socket-toolbar">
+                          <div className="proc-grep-box proc-socket-grep">
+                            <span className="grep-prefix">&gt;</span>
+                            <input
+                              className="grep-input"
+                              value={socketSearch}
+                              onChange={(e) => setSocketSearch(e.target.value)}
+                              placeholder="grep proto, state, ip, :port, host..."
+                            />
+                            {socketSearch && (
+                              <button
+                                className="btn btn-sm"
+                                type="button"
+                                onClick={() => setSocketSearch("")}
+                              >
+                                [CLR]
+                              </button>
+                            )}
+                          </div>
+                          {socketSearch.trim() && (
+                            <span className="muted proc-col-nowrap">
+                              {sortedConns.length}/{selectedProc.connections.length}
+                            </span>
+                          )}
+                        </div>
+                        <div className="ip-legend">
+                          <span className="muted">IP SCOPE:</span>
+                          <span className="ip-self">■ SELF / LOOPBACK</span>
+                          <span className="ip-lan">■ LOCAL LAN</span>
+                          <span className="ip-external">■ EXTERNAL</span>
+                        </div>
+                        {sortedConns.length === 0 ? (
+                          <div className="muted" style={{ fontSize: 11.5 }}>
+                            No sockets match "{socketSearch.trim()}".
+                          </div>
+                        ) : (
+                          <div className="proc-conn-wrap">
+                            <table className="proc-conn-table">
+                              <thead>
+                                <tr>
+                                  <th>
+                                    <button
+                                      type="button"
+                                      className={`th-sort-btn ${socketSortBy === "proto" ? "active" : ""}`}
+                                      onClick={() => handleSocketSortClick("proto")}
+                                    >
+                                      PROTO{socketSortArrow("proto")}
+                                    </button>
+                                  </th>
+                                  <th>
+                                    <button
+                                      type="button"
+                                      className={`th-sort-btn ${socketSortBy === "state" ? "active" : ""}`}
+                                      onClick={() => handleSocketSortClick("state")}
+                                    >
+                                      STATE{socketSortArrow("state")}
+                                    </button>
+                                  </th>
+                                  <th>
+                                    <button
+                                      type="button"
+                                      className={`th-sort-btn ${socketSortBy === "local" ? "active" : ""}`}
+                                      onClick={() => handleSocketSortClick("local")}
+                                    >
+                                      LOCAL{socketSortArrow("local")}
+                                    </button>
+                                  </th>
+                                  <th>
+                                    <button
+                                      type="button"
+                                      className={`th-sort-btn ${socketSortBy === "remote" ? "active" : ""}`}
+                                      onClick={() => handleSocketSortClick("remote")}
+                                    >
+                                      REMOTE{socketSortArrow("remote")}
+                                    </button>
+                                  </th>
+                                  <th className="text-right">
+                                    <button
+                                      type="button"
+                                      className={`th-sort-btn ${socketSortBy === "traffic" ? "active" : ""}`}
+                                      onClick={() => handleSocketSortClick("traffic")}
+                                    >
+                                      TRAFFIC{socketSortArrow("traffic")}
+                                    </button>
+                                  </th>
+                                  <th className="text-right">
+                                    <button
+                                      type="button"
+                                      className={`th-sort-btn ${socketSortBy === "lastSeen" ? "active" : ""}`}
+                                      onClick={() => handleSocketSortClick("lastSeen")}
+                                    >
+                                      LAST SEEN{socketSortArrow("lastSeen")}
+                                    </button>
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {sortedConns.map((conn, idx) => {
+                                  const lanMatch = conn.remote_addr
+                                    ? lanByIp.get(conn.remote_addr)
+                                    : undefined;
+                                  const isClosed = conn.active === false;
+                                  return (
+                                    <tr
+                                      key={`${conn.protocol}-${conn.local_port}-${conn.remote_addr ?? "none"}-${conn.remote_port ?? 0}-${idx}`}
+                                      className={isClosed ? "proc-conn-closed" : undefined}
+                                    >
+                                      <td className="mono-strong proc-col-nowrap">{conn.protocol}</td>
+                                      <td className="proc-col-nowrap">
+                                        <span
+                                          className={
+                                            isClosed
+                                              ? "muted"
+                                              : conn.state === "ESTABLISHED"
+                                                ? "proc-state-est"
+                                                : conn.state === "LISTEN"
+                                                  ? "proc-state-listen"
+                                                  : "muted"
+                                          }
+                                        >
+                                          {isClosed ? `CLOSED (${conn.state})` : conn.state}
+                                        </span>
+                                      </td>
+                                      <td className="proc-col-nowrap">
+                                        <ColoredEndpoint
+                                          addr={conn.local_addr}
+                                          port={conn.local_port}
+                                          selfIps={selfIps}
+                                        />
+                                      </td>
+                                      <td>
+                                        <div>
+                                          <ColoredEndpoint
+                                            addr={conn.remote_addr}
+                                            port={conn.remote_port}
+                                            selfIps={selfIps}
+                                            clickable
+                                          />
+                                          {lanMatch && (
+                                            <span className="proc-lan-tag">
+                                              [LAN: {lanMatch.display_name}]
+                                            </span>
+                                          )}
+                                        </div>
+                                        {conn.remote_hostname && (
+                                          <div
+                                            className="proc-remote-host"
+                                            title={conn.remote_hostname}
+                                          >
+                                            {conn.remote_hostname}
+                                          </div>
+                                        )}
+                                      </td>
+                                      <td className="text-right proc-col-nowrap">
+                                        {(conn.rx_bytes ?? 0) > 0 || (conn.tx_bytes ?? 0) > 0 ? (
+                                          <div>
+                                            <div className="traffic-in">
+                                              ▼{formatBytes(conn.rx_bytes ?? 0)}
+                                            </div>
+                                            <div className="traffic-out">
+                                              ▲{formatBytes(conn.tx_bytes ?? 0)}
+                                            </div>
+                                          </div>
+                                        ) : (
+                                          <span className="muted">—</span>
+                                        )}
+                                      </td>
+                                      <td className="text-right proc-col-nowrap">
+                                        {isClosed ? (
+                                          <span className="muted">
+                                            {formatLastSeenAgo(conn.last_seen_ms, snapshot?.now_ms)}
+                                          </span>
+                                        ) : (
+                                          <span className="proc-state-est">OPEN</span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </>
               )}
             </div>

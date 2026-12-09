@@ -1882,6 +1882,18 @@ body,
   opacity: 0.72;
 }
 
+.proc-socket-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.proc-socket-grep {
+  flex: 1;
+  min-width: 0;
+}
+
 .proc-col-nowrap {
   white-space: nowrap;
 }
