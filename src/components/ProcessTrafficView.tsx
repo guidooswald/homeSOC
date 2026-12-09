@@ -3,6 +3,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -209,7 +210,8 @@ function buildChartGeometry(
   padR: number,
   padT: number,
   padB: number,
-  minScale: number
+  minScale: number,
+  snapshotNowMs?: number
 ) {
   const plotW = vbW - padL - padR;
   const plotH = vbH - padT - padB;
@@ -220,12 +222,13 @@ function buildChartGeometry(
   }
   const maxY = Math.ceil(rawMax * 1.15);
   const nowMs =
-    samples.length > 0 ? samples[samples.length - 1].ts_ms : Date.now();
+    snapshotNowMs ??
+    (samples.length > 0 ? samples[samples.length - 1].ts_ms : Date.now());
   const minMs = nowMs - windowSecs * 1000;
   const spanMs = Math.max(1000, nowMs - minMs);
 
   const pts: ChartPoint[] = samples.map((s) => {
-    const ratioX = Math.max(0, Math.min(1, (s.ts_ms - minMs) / spanMs));
+    const ratioX = (s.ts_ms - minMs) / spanMs;
     const x = padL + ratioX * plotW;
     const yRx = padT + plotH - (s.rx_bps / maxY) * plotH;
     const yTx = padT + plotH - (s.tx_bps / maxY) * plotH;
@@ -255,15 +258,30 @@ function buildChartGeometry(
 function ProcessSparkline({
   proc,
   windowSecs,
+  snapshotNowMs,
 }: {
   proc: ProcessTrafficInfo;
   windowSecs: TrafficWindow;
+  snapshotNowMs?: number;
 }) {
+  const clipId = useId();
   const vbW = 156;
   const vbH = 28;
   const geom = useMemo(
-    () => buildChartGeometry(proc.samples, windowSecs, vbW, vbH, 2, 2, 3, 3, 1024),
-    [proc.samples, windowSecs]
+    () =>
+      buildChartGeometry(
+        proc.samples,
+        windowSecs,
+        vbW,
+        vbH,
+        2,
+        2,
+        3,
+        3,
+        1024,
+        snapshotNowMs
+      ),
+    [proc.samples, windowSecs, snapshotNowMs]
   );
 
   const winLabel = windowLabel(windowSecs);
@@ -280,6 +298,11 @@ function ProcessSparkline({
           viewBox={`0 0 ${vbW} ${vbH}`}
           preserveAspectRatio="none"
         >
+          <defs>
+            <clipPath id={clipId}>
+              <rect x="2" y="3" width={vbW - 4} height={vbH - 6} />
+            </clipPath>
+          </defs>
           <line
             x1="2"
             y1={vbH - 3}
@@ -297,36 +320,38 @@ function ProcessSparkline({
             strokeWidth="1"
             strokeDasharray="2 2"
           />
-          {geom.rxArea && (
-            <path d={geom.rxArea} fill="var(--chart-rx-area)" />
-          )}
-          {geom.txArea && (
-            <path d={geom.txArea} fill="var(--chart-tx-area)" />
-          )}
-          {geom.rxLine && (
-            <path
-              d={geom.rxLine}
-              fill="none"
-              stroke="var(--safe)"
-              strokeWidth="1.4"
-              vectorEffect="non-scaling-stroke"
-            />
-          )}
-          {geom.txLine && (
-            <path
-              d={geom.txLine}
-              fill="none"
-              stroke="var(--accent)"
-              strokeWidth="1.4"
-              vectorEffect="non-scaling-stroke"
-            />
-          )}
-          {geom.pts.length === 1 && (
-            <g>
-              <circle cx={geom.pts[0].x} cy={geom.pts[0].yRx} r="2" fill="var(--safe)" />
-              <circle cx={geom.pts[0].x} cy={geom.pts[0].yTx} r="2" fill="var(--accent)" />
-            </g>
-          )}
+          <g clipPath={`url(#${clipId})`}>
+            {geom.rxArea && (
+              <path d={geom.rxArea} fill="var(--chart-rx-area)" />
+            )}
+            {geom.txArea && (
+              <path d={geom.txArea} fill="var(--chart-tx-area)" />
+            )}
+            {geom.rxLine && (
+              <path
+                d={geom.rxLine}
+                fill="none"
+                stroke="var(--safe)"
+                strokeWidth="1.4"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            {geom.txLine && (
+              <path
+                d={geom.txLine}
+                fill="none"
+                stroke="var(--accent)"
+                strokeWidth="1.4"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            {geom.pts.length === 1 && (
+              <g>
+                <circle cx={geom.pts[0].x} cy={geom.pts[0].yRx} r="2" fill="var(--safe)" />
+                <circle cx={geom.pts[0].x} cy={geom.pts[0].yTx} r="2" fill="var(--accent)" />
+              </g>
+            )}
+          </g>
         </svg>
       </div>
     </TuiTooltip>
@@ -336,10 +361,13 @@ function ProcessSparkline({
 function ProcessDetailChart({
   proc,
   windowSecs,
+  snapshotNowMs,
 }: {
   proc: ProcessTrafficInfo;
   windowSecs: TrafficWindow;
+  snapshotNowMs?: number;
 }) {
+  const clipId = useId();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const vbW = 540;
   const vbH = 118;
@@ -359,9 +387,10 @@ function ProcessDetailChart({
         padR,
         padT,
         padB,
-        1024
+        1024,
+        snapshotNowMs
       ),
-    [proc.samples, windowSecs]
+    [proc.samples, windowSecs, snapshotNowMs]
   );
 
   const handleMouseMove = (e: MouseEvent<SVGSVGElement>) => {
@@ -371,16 +400,18 @@ function ProcessDetailChart({
     }
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = ((e.clientX - rect.left) / rect.width) * vbW;
-    let bestIdx = 0;
+    let bestIdx = -1;
     let bestDist = Infinity;
     for (let i = 0; i < geom.pts.length; i++) {
-      const d = Math.abs(geom.pts[i].x - relX);
+      const px = geom.pts[i].x;
+      if (px < padL - 1 || px > vbW - padR + 1) continue;
+      const d = Math.abs(px - relX);
       if (d < bestDist) {
         bestDist = d;
         bestIdx = i;
       }
     }
-    setHoverIdx(bestIdx);
+    setHoverIdx(bestIdx >= 0 ? bestIdx : null);
   };
 
   const hovered = hoverIdx !== null ? geom.pts[hoverIdx] ?? null : null;
@@ -394,6 +425,11 @@ function ProcessDetailChart({
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
       >
+        <defs>
+          <clipPath id={clipId}>
+            <rect x={padL} y={padT} width={geom.plotW} height={geom.plotH} />
+          </clipPath>
+        </defs>
         {[0, 0.5, 1].map((frac) => {
           const y = padT + geom.plotH * (1 - frac);
           const val = Math.round(geom.maxY * frac);
@@ -422,51 +458,53 @@ function ProcessDetailChart({
           );
         })}
 
-        {geom.rxArea && (
-          <path d={geom.rxArea} fill="var(--chart-rx-area)" />
-        )}
-        {geom.txArea && (
-          <path d={geom.txArea} fill="var(--chart-tx-area)" />
-        )}
-        {geom.rxLine && (
-          <path
-            d={geom.rxLine}
-            fill="none"
-            stroke="var(--safe)"
-            strokeWidth="1.6"
-            vectorEffect="non-scaling-stroke"
-          />
-        )}
-        {geom.txLine && (
-          <path
-            d={geom.txLine}
-            fill="none"
-            stroke="var(--accent)"
-            strokeWidth="1.6"
-            vectorEffect="non-scaling-stroke"
-          />
-        )}
-        {geom.pts.length === 1 && (
-          <g>
-            <circle cx={geom.pts[0].x} cy={geom.pts[0].yRx} r="2.8" fill="var(--safe)" />
-            <circle cx={geom.pts[0].x} cy={geom.pts[0].yTx} r="2.8" fill="var(--accent)" />
-          </g>
-        )}
-        {hovered && (
-          <g>
-            <line
-              x1={hovered.x}
-              y1={padT}
-              x2={hovered.x}
-              y2={padT + geom.plotH}
-              stroke="var(--chart-crosshair)"
-              strokeWidth="1"
-              strokeDasharray="2 2"
+        <g clipPath={`url(#${clipId})`}>
+          {geom.rxArea && (
+            <path d={geom.rxArea} fill="var(--chart-rx-area)" />
+          )}
+          {geom.txArea && (
+            <path d={geom.txArea} fill="var(--chart-tx-area)" />
+          )}
+          {geom.rxLine && (
+            <path
+              d={geom.rxLine}
+              fill="none"
+              stroke="var(--safe)"
+              strokeWidth="1.6"
+              vectorEffect="non-scaling-stroke"
             />
-            <circle cx={hovered.x} cy={hovered.yRx} r="3" fill="var(--safe)" />
-            <circle cx={hovered.x} cy={hovered.yTx} r="3" fill="var(--accent)" />
-          </g>
-        )}
+          )}
+          {geom.txLine && (
+            <path
+              d={geom.txLine}
+              fill="none"
+              stroke="var(--accent)"
+              strokeWidth="1.6"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {geom.pts.length === 1 && (
+            <g>
+              <circle cx={geom.pts[0].x} cy={geom.pts[0].yRx} r="2.8" fill="var(--safe)" />
+              <circle cx={geom.pts[0].x} cy={geom.pts[0].yTx} r="2.8" fill="var(--accent)" />
+            </g>
+          )}
+          {hovered && (
+            <g>
+              <line
+                x1={hovered.x}
+                y1={padT}
+                x2={hovered.x}
+                y2={padT + geom.plotH}
+                stroke="var(--chart-crosshair)"
+                strokeWidth="1"
+                strokeDasharray="2 2"
+              />
+              <circle cx={hovered.x} cy={hovered.yRx} r="3" fill="var(--safe)" />
+              <circle cx={hovered.x} cy={hovered.yTx} r="3" fill="var(--accent)" />
+            </g>
+          )}
+        </g>
 
         <text
           x={padL}
@@ -1004,7 +1042,11 @@ export function ProcessTrafficView({
                         <div className="traffic-out">{formatRate(proc.current_tx_bps)}</div>
                       </td>
                       <td>
-                        <ProcessSparkline proc={proc} windowSecs={windowSecs} />
+                        <ProcessSparkline
+                          proc={proc}
+                          windowSecs={windowSecs}
+                          snapshotNowMs={snapshot?.now_ms}
+                        />
                       </td>
                       <td className="proc-sock-cell">
                         <div className="proc-sock-stack">
@@ -1101,7 +1143,11 @@ export function ProcessTrafficView({
                   PK ▼{formatRate(selectedProc.peak_rx_bps)} · ▲{formatRate(selectedProc.peak_tx_bps)}
                 </span>
               </div>
-              <ProcessDetailChart proc={selectedProc} windowSecs={windowSecs} />
+              <ProcessDetailChart
+                proc={selectedProc}
+                windowSecs={windowSecs}
+                snapshotNowMs={snapshot?.now_ms}
+              />
               <div className="kv-grid" style={{ marginTop: 8 }}>
                 <span className="kv-key">LIVE IN / OUT</span>
                 <span className="kv-val">

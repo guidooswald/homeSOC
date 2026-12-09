@@ -291,6 +291,7 @@ pub struct ProcessTrafficInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessTrafficSnapshot {
+    pub now_ms: i64,
     pub window_secs: u64,
     pub uptime_secs: u64,
     pub etw_active: bool,

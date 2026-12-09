@@ -273,6 +273,7 @@ export interface ProcessTrafficInfo {
 }
 
 export interface ProcessTrafficSnapshot {
+  now_ms?: number;
   window_secs: number;
   uptime_secs: number;
   etw_active: boolean;

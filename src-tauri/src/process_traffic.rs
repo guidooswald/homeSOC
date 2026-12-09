@@ -38,7 +38,7 @@ use crate::models::{
 
 const MAX_HISTORY_SECS: i64 = 3600;
 const FIVE_MIN_MS: i64 = 300_000;
-const SPARKLINE_BUCKETS: usize = 60;
+const SPARKLINE_BUCKETS: usize = 61;
 const MAX_CONNECTIONS_PER_PROC: usize = 100;
 const MAX_ENDPOINT_MAP_LEN: usize = 16_384;
 const DNS_POSITIVE_TTL_SECS: u64 = 1800;
@@ -791,6 +791,7 @@ impl ProcessTrafficMonitor {
 
         let Ok(guard) = self.inner.lock() else {
             return ProcessTrafficSnapshot {
+                now_ms,
                 window_secs: clamped_window,
                 uptime_secs: 0,
                 etw_active: false,
@@ -936,6 +937,7 @@ impl ProcessTrafficMonitor {
         });
 
         ProcessTrafficSnapshot {
+            now_ms,
             window_secs: clamped_window,
             uptime_secs: guard.started_at.elapsed().as_secs(),
             etw_active: guard.etw_active,
@@ -1067,51 +1069,43 @@ fn build_sparkline_buckets(
     buckets: usize,
     filter_mode: TrafficFilterMode,
 ) -> Vec<ProcessTrafficSample> {
-    let in_win: Vec<&ProcessStoredSample> =
-        history.iter().filter(|s| s.ts_ms >= cutoff_ms).collect();
-    if in_win.is_empty() || buckets == 0 {
+    if history.is_empty() || buckets == 0 {
         return Vec::new();
     }
 
-    if in_win.len() <= buckets {
-        return in_win
-            .into_iter()
-            .map(|s| {
-                let (rx_bps, tx_bps) = pick_sample_bytes(s, filter_mode);
-                ProcessTrafficSample {
-                    ts_ms: s.ts_ms,
-                    rx_bps,
-                    tx_bps,
-                }
-            })
-            .collect();
-    }
+    let denom = buckets.saturating_sub(1).max(1) as f64;
+    let window_ms = (now_ms - cutoff_ms).max(1_000);
+    let bucket_ms = ((window_ms as f64 / denom).round() as i64).max(1_000);
 
-    let span = (now_ms - cutoff_ms).max(1) as f64;
-    let mut bucket_max_rx = vec![0u64; buckets];
-    let mut bucket_max_tx = vec![0u64; buckets];
-    let mut bucket_has_data = vec![false; buckets];
+    let last_bucket_id = now_ms.div_euclid(bucket_ms);
+    let raw_first_bucket_id = cutoff_ms.div_euclid(bucket_ms);
+    let total_buckets = ((last_bucket_id - raw_first_bucket_id + 1).max(1) as usize).min(buckets);
+    let start_bucket_id = last_bucket_id - (total_buckets as i64 - 1);
+    let aligned_cutoff = start_bucket_id * bucket_ms;
 
-    for s in in_win {
-        let ratio = ((s.ts_ms - cutoff_ms) as f64 / span).clamp(0.0, 0.999999);
-        let idx = ((ratio * buckets as f64) as usize).min(buckets - 1);
+    let mut bucket_max_rx = vec![0u64; total_buckets];
+    let mut bucket_max_tx = vec![0u64; total_buckets];
+    let mut bucket_last_ts = vec![i64::MIN; total_buckets];
+    let mut bucket_has_data = vec![false; total_buckets];
+
+    for s in history {
+        if s.ts_ms < aligned_cutoff || s.ts_ms > now_ms {
+            continue;
+        }
+        let b_id = s.ts_ms.div_euclid(bucket_ms);
+        let idx = ((b_id - start_bucket_id) as usize).min(total_buckets - 1);
         let (rx, tx) = pick_sample_bytes(s, filter_mode);
         bucket_has_data[idx] = true;
         bucket_max_rx[idx] = bucket_max_rx[idx].max(rx);
         bucket_max_tx[idx] = bucket_max_tx[idx].max(tx);
+        bucket_last_ts[idx] = bucket_last_ts[idx].max(s.ts_ms);
     }
 
-    let bucket_ms = span / buckets as f64;
-    let mut out = Vec::with_capacity(buckets);
-    let mut seen_any = false;
-    for i in 0..buckets {
+    let mut out = Vec::with_capacity(total_buckets);
+    for i in 0..total_buckets {
         if bucket_has_data[i] {
-            seen_any = true;
-        }
-        if seen_any {
-            let ts_ms = cutoff_ms + (((i as f64) + 1.0) * bucket_ms).round() as i64;
             out.push(ProcessTrafficSample {
-                ts_ms,
+                ts_ms: bucket_last_ts[i],
                 rx_bps: bucket_max_rx[i],
                 tx_bps: bucket_max_tx[i],
             });
@@ -2117,5 +2111,47 @@ mod tests {
         let my_pid = std::process::id();
         assert!(procs.contains_key(&my_pid), "expected current test PID in snapshot");
         let _sockets = enumerate_active_sockets();
+    }
+
+    #[test]
+    fn sparkline_buckets_stay_stable_as_timeline_advances() {
+        let base_ms = 1_700_000_000_000i64; // divisible by 5_000
+        let mut history = VecDeque::new();
+        for sec in 0..320i64 {
+            let ts_ms = base_ms + sec * 1_000;
+            // Create distinct spikes every 7 seconds so sliding buckets would merge/split them
+            let rx_bytes = if sec % 7 == 0 { (sec as u64 + 1) * 1_000 } else { 100 };
+            history.push_back(ProcessStoredSample {
+                ts_ms,
+                rx_bytes,
+                tx_bytes: rx_bytes / 2,
+                non_local_rx_bytes: rx_bytes,
+                non_local_tx_bytes: rx_bytes / 2,
+                ext_rx_bytes: rx_bytes,
+                ext_tx_bytes: rx_bytes / 2,
+            });
+        }
+
+        let t0 = base_ms + 310_000;
+        let b0 = build_sparkline_buckets(&history, t0 - 300_000, t0, SPARKLINE_BUCKETS, TrafficFilterMode::None);
+
+        // Advance by 1s, 2s, 3s, 4s: all interior completed buckets in the past must retain exact timestamps and values
+        for delta_s in 1..=4i64 {
+            let t = t0 + delta_s * 1_000;
+            let b = build_sparkline_buckets(&history, t - 300_000, t, SPARKLINE_BUCKETS, TrafficFilterMode::None);
+            // Any bucket with ts_ms < t0 - (t0 % 5_000) that is still >= (t - 300_000) must match identically
+            for sample in &b0 {
+                if sample.ts_ms > t - 295_000 && sample.ts_ms < t0 - 5_000 {
+                    let matching = b.iter().find(|s| s.ts_ms == sample.ts_ms);
+                    assert_eq!(
+                        matching.map(|s| (s.rx_bps, s.tx_bps)),
+                        Some((sample.rx_bps, sample.tx_bps)),
+                        "historical bucket at ts_ms={} changed when advancing by {}s",
+                        sample.ts_ms,
+                        delta_s
+                    );
+                }
+            }
+        }
     }
 }
