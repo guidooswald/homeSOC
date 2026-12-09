@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import {
+  type AppTheme,
   cancelDeepInvestigation,
   cancelScan,
   getInventoryInfo,
@@ -19,6 +20,7 @@ import {
   importInventory,
   listInterfaces,
   scanWifi,
+  setWindowTheme,
   startDeepInvestigation,
   startScan,
   subscribeInvestigationProgress,
@@ -245,6 +247,13 @@ const HOTKEY_FILTERS: Record<string, FilterKey> = {
 
 export function App() {
   const runtimeMode = useMemo(() => getRuntimeMode(), []);
+  const [theme, setTheme] = useState<AppTheme>(() => {
+    try {
+      return localStorage.getItem("homesoc.ui.theme") === "bright" ? "bright" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
   const [interfaces, setInterfaces] = useState<NetworkInterface[]>([]);
   const [showVirtual, setShowVirtual] = useState(false);
   const [selectedIfaceId, setSelectedIfaceId] = useState("");
@@ -529,6 +538,26 @@ export function App() {
       window.clearInterval(id);
     };
   }, [activeView, refreshProcessTraffic]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("homesoc.ui.theme", theme);
+    } catch {
+      // Ignore storage errors
+    }
+    if (theme === "bright") {
+      document.documentElement.dataset.theme = "bright";
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute("content", theme === "bright" ? "#eae4d8" : "#1e1b17");
+    }
+    void setWindowTheme(theme).catch(() => {
+      // Ignore when backend window is unavailable
+    });
+  }, [theme]);
 
   useEffect(() => {
     try {
@@ -1367,6 +1396,8 @@ export function App() {
     <div className="app-shell">
       <HeaderBar
         runtimeMode={runtimeMode}
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "bright" : "dark"))}
         activeView={activeView}
         onSelectView={setActiveView}
         processCount={processSnapshot?.processes.length ?? 0}

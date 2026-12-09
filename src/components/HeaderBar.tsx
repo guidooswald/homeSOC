@@ -1,4 +1,4 @@
-import { RuntimeMode } from "../api/client";
+import { AppTheme, RuntimeMode } from "../api/client";
 import { DeviceInfo, NetworkInterface, ScanProgress, ScanResult } from "../types/network";
 import { FIELD_EXPLANATIONS } from "../utils/explanations";
 import { SummaryCards } from "./SummaryCards";
@@ -9,6 +9,8 @@ export type ActiveView = "lan" | "processes" | "wifi";
 
 interface HeaderBarProps {
   runtimeMode: RuntimeMode;
+  theme: AppTheme;
+  onToggleTheme: () => void;
   activeView: ActiveView;
   onSelectView: (view: ActiveView) => void;
   processCount: number;
@@ -40,6 +42,8 @@ interface HeaderBarProps {
 
 export function HeaderBar({
   runtimeMode,
+  theme,
+  onToggleTheme,
   activeView,
   onSelectView,
   processCount,
@@ -137,7 +141,19 @@ export function HeaderBar({
           </div>
         </div>
 
-        <SummaryCards devices={devices} scanResult={scanResult} />
+        <div className="tui-session-right">
+          <SummaryCards devices={devices} scanResult={scanResult} />
+          <TuiTooltip {...FIELD_EXPLANATIONS.themeToggle}>
+            <button
+              type="button"
+              className="theme-toggle-btn"
+              onClick={onToggleTheme}
+              aria-label={`Switch to ${theme === "dark" ? "bright" : "dark"} theme`}
+            >
+              {theme === "dark" ? "[☀ BRIGHT]" : "[☾ DARK]"}
+            </button>
+          </TuiTooltip>
+        </div>
       </div>
 
       {activeView === "lan" && (

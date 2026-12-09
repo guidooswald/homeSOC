@@ -76,14 +76,14 @@ interface WifiViewProps {
 }
 
 const AP_PALETTE = [
-  "#e59f3c", // amber
-  "#7cb369", // terminal green
-  "#58b7c9", // cyan
-  "#7c9ef2", // cobalt
-  "#d96b68", // coral red
-  "#c689d9", // orchid
-  "#d4c55b", // acid gold
-  "#66c2a5", // mint
+  "var(--wifi-c0)",
+  "var(--wifi-c1)",
+  "var(--wifi-c2)",
+  "var(--wifi-c3)",
+  "var(--wifi-c4)",
+  "var(--wifi-c5)",
+  "var(--wifi-c6)",
+  "var(--wifi-c7)",
 ];
 
 function bandLabel(band: string): string {
@@ -286,7 +286,7 @@ function RssiSparkline({
                 y1={y}
                 x2={vbW - padR}
                 y2={y}
-                stroke="#2b2620"
+                stroke="var(--chart-grid)"
                 strokeWidth="1"
                 strokeDasharray={dbm === -70 ? "3 3" : undefined}
               />
@@ -294,7 +294,7 @@ function RssiSparkline({
                 x={padL - 4}
                 y={y + 3}
                 textAnchor="end"
-                fill="#7f7668"
+                fill="var(--chart-label)"
                 fontSize="9"
                 fontFamily="var(--mono)"
               >
@@ -324,7 +324,7 @@ function RssiSparkline({
         <text
           x={padL}
           y={vbH - 3}
-          fill="#7f7668"
+          fill="var(--chart-label)"
           fontSize="9"
           fontFamily="var(--mono)"
         >
@@ -668,7 +668,7 @@ function WifiBandSpectrumChart({
                 x={(recSpan.x1 + recSpan.x2) / 2}
                 y={padT - 6}
                 textAnchor="middle"
-                fill="#9ad17b"
+                fill="var(--safe)"
                 fontSize="9.5"
                 fontWeight="700"
                 fontFamily="var(--mono)"
@@ -688,7 +688,7 @@ function WifiBandSpectrumChart({
                   y1={y}
                   x2={vbW - padR}
                   y2={y}
-                  stroke={dbm === -70 ? "#383129" : "#25211c"}
+                  stroke={dbm === -70 ? "var(--chart-grid)" : "var(--chart-grid-sub)"}
                   strokeWidth="1"
                   strokeDasharray={dbm === -70 ? "3 3" : undefined}
                 />
@@ -696,7 +696,7 @@ function WifiBandSpectrumChart({
                   x={padL - 6}
                   y={y + 3}
                   textAnchor="end"
-                  fill="#7f7668"
+                  fill="var(--chart-label)"
                   fontSize="9.5"
                   fontFamily="var(--mono)"
                 >
@@ -710,7 +710,7 @@ function WifiBandSpectrumChart({
             x={padL - 6}
             y={padT - 7}
             textAnchor="end"
-            fill="#7f7668"
+            fill="var(--chart-label)"
             fontSize="8.5"
             fontFamily="var(--mono)"
           >
@@ -723,7 +723,7 @@ function WifiBandSpectrumChart({
             y1={yBase}
             x2={vbW - padR}
             y2={yBase}
-            stroke="#443c32"
+            stroke="var(--chart-axis)"
             strokeWidth="1.2"
           />
 
@@ -739,7 +739,7 @@ function WifiBandSpectrumChart({
                   y1={padT}
                   x2={x}
                   y2={yBase + 4}
-                  stroke={tick.accent ? "rgba(229, 159, 60, 0.22)" : "rgba(127, 118, 104, 0.14)"}
+                  stroke={tick.accent ? "rgba(229, 159, 60, 0.28)" : "rgba(127, 118, 104, 0.16)"}
                   strokeWidth="1"
                   strokeDasharray="2 3"
                 />
@@ -748,7 +748,7 @@ function WifiBandSpectrumChart({
                     x={x}
                     y={yBase + 14}
                     textAnchor="middle"
-                    fill={tick.accent ? "#d8c3a5" : "#807769"}
+                    fill={tick.accent ? "var(--chart-label-strong)" : "var(--chart-label)"}
                     fontSize={vbW < 400 ? "8.5" : "9.5"}
                     fontWeight={tick.accent ? "700" : "400"}
                     fontFamily="var(--mono)"
@@ -763,7 +763,7 @@ function WifiBandSpectrumChart({
             x={vbW / 2}
             y={vbH - 4}
             textAnchor="middle"
-            fill="#6f675b"
+            fill="var(--chart-label)"
             fontSize="8.5"
             fontFamily="var(--mono)"
           >
@@ -815,7 +815,7 @@ function WifiBandSpectrumChart({
               !net.connected;
 
             const hasOverlap = net.overlap_severity !== "none";
-            const strokeColor = isOverlapPeer ? "#d9534f" : color;
+            const strokeColor = isOverlapPeer ? "var(--danger)" : color;
 
             return (
               <g
@@ -845,7 +845,7 @@ function WifiBandSpectrumChart({
                     x={xCenter}
                     y={Math.max(padT + 9, yPeak - 6)}
                     textAnchor="middle"
-                    fill={isHovered || isSelected ? "#f5ebd8" : color}
+                    fill={isHovered || isSelected ? "var(--chart-highlight-text)" : color}
                     fontSize={isHovered || isSelected ? "10" : "9"}
                     fontWeight={net.connected || isHovered || isSelected ? "700" : "600"}
                     fontFamily="var(--mono)"
@@ -864,7 +864,7 @@ function WifiBandSpectrumChart({
               x={vbW / 2}
               y={vbH / 2 - 4}
               textAnchor="middle"
-              fill="#7f7668"
+              fill="var(--chart-label)"
               fontSize="11"
               fontFamily="var(--mono)"
             >

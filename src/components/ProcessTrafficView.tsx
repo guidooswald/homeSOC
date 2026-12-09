@@ -277,7 +277,7 @@ function ProcessSparkline({
             y1={vbH - 3}
             x2={vbW - 2}
             y2={vbH - 3}
-            stroke="#2e2922"
+            stroke="var(--chart-grid)"
             strokeWidth="1"
           />
           <line
@@ -285,21 +285,21 @@ function ProcessSparkline({
             y1={vbH / 2}
             x2={vbW - 2}
             y2={vbH / 2}
-            stroke="#24201b"
+            stroke="var(--chart-grid-sub)"
             strokeWidth="1"
             strokeDasharray="2 2"
           />
           {geom.rxArea && (
-            <path d={geom.rxArea} fill="rgba(124, 179, 105, 0.16)" />
+            <path d={geom.rxArea} fill="var(--chart-rx-area)" />
           )}
           {geom.txArea && (
-            <path d={geom.txArea} fill="rgba(229, 159, 60, 0.14)" />
+            <path d={geom.txArea} fill="var(--chart-tx-area)" />
           )}
           {geom.rxLine && (
             <path
               d={geom.rxLine}
               fill="none"
-              stroke="#7cb369"
+              stroke="var(--safe)"
               strokeWidth="1.4"
               vectorEffect="non-scaling-stroke"
             />
@@ -308,15 +308,15 @@ function ProcessSparkline({
             <path
               d={geom.txLine}
               fill="none"
-              stroke="#e59f3c"
+              stroke="var(--accent)"
               strokeWidth="1.4"
               vectorEffect="non-scaling-stroke"
             />
           )}
           {geom.pts.length === 1 && (
             <g>
-              <circle cx={geom.pts[0].x} cy={geom.pts[0].yRx} r="2" fill="#7cb369" />
-              <circle cx={geom.pts[0].x} cy={geom.pts[0].yTx} r="2" fill="#e59f3c" />
+              <circle cx={geom.pts[0].x} cy={geom.pts[0].yRx} r="2" fill="var(--safe)" />
+              <circle cx={geom.pts[0].x} cy={geom.pts[0].yTx} r="2" fill="var(--accent)" />
             </g>
           )}
         </svg>
@@ -396,7 +396,7 @@ function ProcessDetailChart({
                 y1={y}
                 x2={vbW - padR}
                 y2={y}
-                stroke="#2e2922"
+                stroke="var(--chart-grid)"
                 strokeWidth="1"
                 strokeDasharray={frac === 0 ? undefined : "3 3"}
               />
@@ -404,7 +404,7 @@ function ProcessDetailChart({
                 x={padL - 5}
                 y={y + 3}
                 textAnchor="end"
-                fill="#6f6556"
+                fill="var(--chart-label)"
                 fontSize="9"
                 fontFamily="Cascadia Mono, Consolas, monospace"
               >
@@ -415,16 +415,16 @@ function ProcessDetailChart({
         })}
 
         {geom.rxArea && (
-          <path d={geom.rxArea} fill="rgba(124, 179, 105, 0.16)" />
+          <path d={geom.rxArea} fill="var(--chart-rx-area)" />
         )}
         {geom.txArea && (
-          <path d={geom.txArea} fill="rgba(229, 159, 60, 0.14)" />
+          <path d={geom.txArea} fill="var(--chart-tx-area)" />
         )}
         {geom.rxLine && (
           <path
             d={geom.rxLine}
             fill="none"
-            stroke="#7cb369"
+            stroke="var(--safe)"
             strokeWidth="1.6"
             vectorEffect="non-scaling-stroke"
           />
@@ -433,15 +433,15 @@ function ProcessDetailChart({
           <path
             d={geom.txLine}
             fill="none"
-            stroke="#e59f3c"
+            stroke="var(--accent)"
             strokeWidth="1.6"
             vectorEffect="non-scaling-stroke"
           />
         )}
         {geom.pts.length === 1 && (
           <g>
-            <circle cx={geom.pts[0].x} cy={geom.pts[0].yRx} r="2.8" fill="#7cb369" />
-            <circle cx={geom.pts[0].x} cy={geom.pts[0].yTx} r="2.8" fill="#e59f3c" />
+            <circle cx={geom.pts[0].x} cy={geom.pts[0].yRx} r="2.8" fill="var(--safe)" />
+            <circle cx={geom.pts[0].x} cy={geom.pts[0].yTx} r="2.8" fill="var(--accent)" />
           </g>
         )}
         {hovered && (
@@ -451,12 +451,12 @@ function ProcessDetailChart({
               y1={padT}
               x2={hovered.x}
               y2={padT + geom.plotH}
-              stroke="#a89d8a"
+              stroke="var(--chart-crosshair)"
               strokeWidth="1"
               strokeDasharray="2 2"
             />
-            <circle cx={hovered.x} cy={hovered.yRx} r="3" fill="#7cb369" />
-            <circle cx={hovered.x} cy={hovered.yTx} r="3" fill="#e59f3c" />
+            <circle cx={hovered.x} cy={hovered.yRx} r="3" fill="var(--safe)" />
+            <circle cx={hovered.x} cy={hovered.yTx} r="3" fill="var(--accent)" />
           </g>
         )}
 
@@ -464,7 +464,7 @@ function ProcessDetailChart({
           x={padL}
           y={vbH - 4}
           textAnchor="start"
-          fill="#6f6556"
+          fill="var(--chart-label)"
           fontSize="9"
           fontFamily="Cascadia Mono, Consolas, monospace"
         >
@@ -474,7 +474,7 @@ function ProcessDetailChart({
           x={padL + geom.plotW / 2}
           y={vbH - 4}
           textAnchor="middle"
-          fill="#6f6556"
+          fill="var(--chart-label)"
           fontSize="9"
           fontFamily="Cascadia Mono, Consolas, monospace"
         >
@@ -484,7 +484,7 @@ function ProcessDetailChart({
           x={vbW - padR}
           y={vbH - 4}
           textAnchor="end"
-          fill="#e59f3c"
+          fill="var(--accent)"
           fontSize="9"
           fontFamily="Cascadia Mono, Consolas, monospace"
         >

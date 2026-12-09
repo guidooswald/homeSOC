@@ -951,4 +951,8 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     body: "Runs a full 65,535 TCP port sweep on this single host, probes SNMP v2c (UDP 161), WS-Discovery/ONVIF (UDP 3702), SMB2 Negotiate (TCP 445), deep HTTP headers/cookies/Shodan-style favicon MMH3 & SHA-256 hashes, ICMP/PTR/NetBIOS, and queries online MAC registry, DuckDuckGo, Wikipedia & Wikidata to rank likely device types.",
     note: "Only non-PII hardware/vendor/product strings leave the LAN during internet lookups.",
   },
+  themeToggle: {
+    title: "COLOR THEME",
+    body: "Switch between Dark terminal mode and Bright daylight mode. Updates UI surfaces, graphs, and the native Windows title bar.",
+  },
 };

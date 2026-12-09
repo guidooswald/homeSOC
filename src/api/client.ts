@@ -265,3 +265,10 @@ export async function scanWifi(
   });
   return apiRequest<WifiScanSnapshot>(`/api/wifi/scan?${params.toString()}`);
 }
+
+export type AppTheme = "dark" | "bright";
+
+export async function setWindowTheme(theme: AppTheme): Promise<void> {
+  if (!isTauri()) return;
+  await invoke("set_window_theme", { theme });
+}

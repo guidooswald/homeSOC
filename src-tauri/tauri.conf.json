@@ -14,8 +14,8 @@
       {
         "label": "main",
         "title": "HomeSOC — Home Network Security Operations Center",
-        "width": 1360,
-        "height": 860,
+        "width": 1768,
+        "height": 1118,
         "minWidth": 1024,
         "minHeight": 680,
         "center": true,

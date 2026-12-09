@@ -8,7 +8,8 @@ pub mod store;
 pub mod traffic;
 pub mod wifi;
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -198,6 +199,120 @@ async fn scan_wifi(
         .map_err(|e| format!("Failed to join Wi-Fi scan task: {e}"))?
 }
 
+#[cfg(target_os = "windows")]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: *mut core::ffi::c_void,
+        dw_attribute: u32,
+        pv_attribute: *const core::ffi::c_void,
+        cb_attribute: u32,
+    ) -> i32;
+}
+
+fn normalize_theme(theme: &str) -> &'static str {
+    if theme.eq_ignore_ascii_case("bright") || theme.eq_ignore_ascii_case("light") {
+        "bright"
+    } else {
+        "dark"
+    }
+}
+
+#[inline]
+const fn rgb_to_colorref(r: u8, g: u8, b: u8) -> u32 {
+    ((b as u32) << 16) | ((g as u32) << 8) | (r as u32)
+}
+
+fn theme_window_colors(theme: &str) -> (bool, u32, u32, u32) {
+    if normalize_theme(theme) == "bright" {
+        (
+            false,
+            rgb_to_colorref(0xea, 0xe4, 0xd8),
+            rgb_to_colorref(0x1e, 0x1a, 0x14),
+            rgb_to_colorref(0xb7, 0xac, 0x98),
+        )
+    } else {
+        (
+            true,
+            rgb_to_colorref(0x1e, 0x1b, 0x17),
+            rgb_to_colorref(0xec, 0xe4, 0xd4),
+            rgb_to_colorref(0x4a, 0x41, 0x34),
+        )
+    }
+}
+
+fn read_saved_theme(data_dir: &Path) -> String {
+    fs::read_to_string(data_dir.join("ui_theme.txt"))
+        .ok()
+        .map(|s| normalize_theme(s.trim()).to_string())
+        .unwrap_or_else(|| "dark".to_string())
+}
+
+fn write_saved_theme(data_dir: &Path, theme: &str) {
+    let _ = fs::create_dir_all(data_dir);
+    let _ = fs::write(data_dir.join("ui_theme.txt"), normalize_theme(theme));
+}
+
+fn apply_window_theme(window: &tauri::WebviewWindow, theme: &str) {
+    let (is_dark, caption_color, text_color, border_color) = theme_window_colors(theme);
+    let _ = window.set_theme(Some(if is_dark {
+        tauri::Theme::Dark
+    } else {
+        tauri::Theme::Light
+    }));
+
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+        const DWMWA_BORDER_COLOR: u32 = 34;
+        const DWMWA_CAPTION_COLOR: u32 = 35;
+        const DWMWA_TEXT_COLOR: u32 = 36;
+
+        let hwnd_ptr = hwnd.0 as *mut core::ffi::c_void;
+        let dark_val: u32 = if is_dark { 1 } else { 0 };
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd_ptr,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&dark_val as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            DwmSetWindowAttribute(
+                hwnd_ptr,
+                DWMWA_BORDER_COLOR,
+                (&border_color as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            DwmSetWindowAttribute(
+                hwnd_ptr,
+                DWMWA_CAPTION_COLOR,
+                (&caption_color as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            DwmSetWindowAttribute(
+                hwnd_ptr,
+                DWMWA_TEXT_COLOR,
+                (&text_color as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+}
+
+#[tauri::command]
+fn set_window_theme(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    theme: String,
+) -> Result<(), String> {
+    let normalized = normalize_theme(&theme);
+    write_saved_theme(&state.data_dir, normalized);
+    if let Some(window) = app.get_webview_window("main") {
+        apply_window_theme(&window, normalized);
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[allow(deprecated)]
 pub fn run() {
@@ -209,6 +324,7 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| PathBuf::from("."));
+            let initial_theme = read_saved_theme(&data_dir);
             let rt_handle = tauri::async_runtime::handle();
             let _rt_guard = rt_handle.inner().enter();
             let traffic = Arc::new(TrafficMonitor::new());
@@ -228,6 +344,19 @@ pub fn run() {
                 _process_traffic_guard: process_traffic_guard,
             });
             if let Some(window) = app.get_webview_window("main") {
+                if let Ok(Some(monitor)) = window.current_monitor() {
+                    let scale = monitor.scale_factor().max(1.0);
+                    let work = monitor.work_area();
+                    let max_w = (work.size.width as f64 / scale) * 0.96;
+                    let max_h = (work.size.height as f64 / scale) * 0.96;
+                    let target_w = 1768.0_f64.min(max_w).max(1024.0);
+                    let target_h = 1118.0_f64.min(max_h).max(680.0);
+                    if target_w < 1768.0 || target_h < 1118.0 {
+                        let _ = window.set_size(tauri::LogicalSize::new(target_w, target_h));
+                        let _ = window.center();
+                    }
+                }
+                apply_window_theme(&window, &initial_theme);
                 let _ = window.unminimize();
                 let _ = window.show();
                 let _ = window.set_always_on_top(true);
@@ -254,7 +383,28 @@ pub fn run() {
             start_deep_investigation,
             cancel_deep_investigation,
             scan_wifi,
+            set_window_theme,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeSOC Tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_dwm_colorref_and_theme_colors() {
+        assert_eq!(rgb_to_colorref(0x1e, 0x1b, 0x17), 0x0017_1b1e);
+        assert_eq!(rgb_to_colorref(0xea, 0xe4, 0xd8), 0x00d8_e4ea);
+
+        let (dark_flag, dark_cap, _, _) = theme_window_colors("dark");
+        assert!(dark_flag);
+        assert_eq!(dark_cap, 0x0017_1b1e);
+
+        let (bright_flag, bright_cap, bright_text, _) = theme_window_colors("bright");
+        assert!(!bright_flag);
+        assert_eq!(bright_cap, 0x00d8_e4ea);
+        assert_eq!(bright_text, 0x0014_1a1e);
+    }
 }

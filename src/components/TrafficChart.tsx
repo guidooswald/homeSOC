@@ -366,7 +366,7 @@ export function TrafficChart({
                     y1={y}
                     x2={vbW - padR}
                     y2={y}
-                    stroke="#2e2922"
+                    stroke="var(--chart-grid)"
                     strokeWidth="1"
                     strokeDasharray={frac === 0 ? undefined : "3 3"}
                   />
@@ -374,7 +374,7 @@ export function TrafficChart({
                     x={padL - 6}
                     y={y + 3}
                     textAnchor="end"
-                    fill="#6f6556"
+                    fill="var(--chart-label)"
                     fontSize="9.5"
                     fontFamily="Cascadia Mono, Consolas, monospace"
                   >
@@ -386,10 +386,10 @@ export function TrafficChart({
 
             {/* Area fills */}
             {chart.rxArea && (
-              <path d={chart.rxArea} fill="rgba(124, 179, 105, 0.14)" />
+              <path d={chart.rxArea} fill="var(--chart-rx-area)" />
             )}
             {chart.txArea && (
-              <path d={chart.txArea} fill="rgba(229, 159, 60, 0.12)" />
+              <path d={chart.txArea} fill="var(--chart-tx-area)" />
             )}
 
             {/* Series lines */}
@@ -397,7 +397,7 @@ export function TrafficChart({
               <path
                 d={chart.rxLine}
                 fill="none"
-                stroke="#7cb369"
+                stroke="var(--safe)"
                 strokeWidth="1.6"
                 vectorEffect="non-scaling-stroke"
               />
@@ -406,7 +406,7 @@ export function TrafficChart({
               <path
                 d={chart.txLine}
                 fill="none"
-                stroke="#e59f3c"
+                stroke="var(--accent)"
                 strokeWidth="1.6"
                 vectorEffect="non-scaling-stroke"
               />
@@ -414,8 +414,8 @@ export function TrafficChart({
 
             {chart.pts.length === 1 && (
               <g>
-                <circle cx={chart.pts[0].x} cy={chart.pts[0].yRx} r="2.5" fill="#7cb369" />
-                <circle cx={chart.pts[0].x} cy={chart.pts[0].yTx} r="2.5" fill="#e59f3c" />
+                <circle cx={chart.pts[0].x} cy={chart.pts[0].yRx} r="2.5" fill="var(--safe)" />
+                <circle cx={chart.pts[0].x} cy={chart.pts[0].yTx} r="2.5" fill="var(--accent)" />
               </g>
             )}
 
@@ -427,12 +427,12 @@ export function TrafficChart({
                   y1={padT}
                   x2={hoveredPoint.x}
                   y2={padT + plotH}
-                  stroke="#a89d8a"
+                  stroke="var(--chart-crosshair)"
                   strokeWidth="1"
                   strokeDasharray="2 2"
                 />
-                <circle cx={hoveredPoint.x} cy={hoveredPoint.yRx} r="3" fill="#7cb369" />
-                <circle cx={hoveredPoint.x} cy={hoveredPoint.yTx} r="3" fill="#e59f3c" />
+                <circle cx={hoveredPoint.x} cy={hoveredPoint.yRx} r="3" fill="var(--safe)" />
+                <circle cx={hoveredPoint.x} cy={hoveredPoint.yTx} r="3" fill="var(--accent)" />
               </g>
             )}
 
@@ -441,7 +441,7 @@ export function TrafficChart({
               x={padL}
               y={vbH - 4}
               textAnchor="start"
-              fill="#6f6556"
+              fill="var(--chart-label)"
               fontSize="9.5"
               fontFamily="Cascadia Mono, Consolas, monospace"
             >
@@ -451,7 +451,7 @@ export function TrafficChart({
               x={padL + plotW / 2}
               y={vbH - 4}
               textAnchor="middle"
-              fill="#6f6556"
+              fill="var(--chart-label)"
               fontSize="9.5"
               fontFamily="Cascadia Mono, Consolas, monospace"
             >
@@ -461,7 +461,7 @@ export function TrafficChart({
               x={vbW - padR}
               y={vbH - 4}
               textAnchor="end"
-              fill="#e59f3c"
+              fill="var(--accent)"
               fontSize="9.5"
               fontFamily="Cascadia Mono, Consolas, monospace"
             >
@@ -566,7 +566,7 @@ export function TrafficChart({
                         y1={y}
                         x2={cpuVbW - cpuPadR}
                         y2={y}
-                        stroke={frac === 0 ? "#4a4134" : "#26211b"}
+                        stroke={frac === 0 ? "var(--chart-axis)" : "var(--chart-grid-sub)"}
                         strokeWidth="1"
                         strokeDasharray={frac === 0 ? undefined : "3 3"}
                       />
@@ -574,7 +574,7 @@ export function TrafficChart({
                         x={cpuPadL - 6}
                         y={y + 3}
                         textAnchor="end"
-                        fill="#8d8474"
+                        fill="var(--chart-label)"
                         fontSize="10"
                         fontFamily="Cascadia Mono, Consolas, monospace"
                       >
@@ -585,14 +585,14 @@ export function TrafficChart({
                 })}
 
                 {cpuChart.totalArea && (
-                  <path d={cpuChart.totalArea} fill="rgba(126, 200, 200, 0.14)" stroke="none" />
+                  <path d={cpuChart.totalArea} fill="var(--chart-cpu-area)" stroke="none" />
                 )}
 
                 {cpuChart.totalLine && (
                   <path
                     d={cpuChart.totalLine}
                     fill="none"
-                    stroke="#7ec8c8"
+                    stroke="var(--ip-self)"
                     strokeWidth="1.7"
                     vectorEffect="non-scaling-stroke"
                   />
@@ -602,7 +602,7 @@ export function TrafficChart({
                   <path
                     d={cpuChart.sysLine}
                     fill="none"
-                    stroke="#e59f3c"
+                    stroke="var(--accent)"
                     strokeWidth="1.2"
                     strokeOpacity="0.85"
                     vectorEffect="non-scaling-stroke"
@@ -611,8 +611,8 @@ export function TrafficChart({
 
                 {cpuChart.pts.length === 1 && (
                   <g>
-                    <circle cx={cpuChart.pts[0].x} cy={cpuChart.pts[0].yTotal} r="2.5" fill="#7ec8c8" />
-                    <circle cx={cpuChart.pts[0].x} cy={cpuChart.pts[0].ySys} r="2.2" fill="#e59f3c" />
+                    <circle cx={cpuChart.pts[0].x} cy={cpuChart.pts[0].yTotal} r="2.5" fill="var(--ip-self)" />
+                    <circle cx={cpuChart.pts[0].x} cy={cpuChart.pts[0].ySys} r="2.2" fill="var(--accent)" />
                   </g>
                 )}
 
@@ -623,12 +623,12 @@ export function TrafficChart({
                       y1={padT}
                       x2={hoveredCpuPoint.x}
                       y2={padT + plotH}
-                      stroke="#a89d8a"
+                      stroke="var(--chart-crosshair)"
                       strokeWidth="1"
                       strokeDasharray="2 2"
                     />
-                    <circle cx={hoveredCpuPoint.x} cy={hoveredCpuPoint.yTotal} r="3" fill="#7ec8c8" />
-                    <circle cx={hoveredCpuPoint.x} cy={hoveredCpuPoint.ySys} r="2.5" fill="#e59f3c" />
+                    <circle cx={hoveredCpuPoint.x} cy={hoveredCpuPoint.yTotal} r="3" fill="var(--ip-self)" />
+                    <circle cx={hoveredCpuPoint.x} cy={hoveredCpuPoint.ySys} r="2.5" fill="var(--accent)" />
                   </g>
                 )}
 
@@ -636,7 +636,7 @@ export function TrafficChart({
                   x={cpuPadL}
                   y={vbH - 4}
                   textAnchor="start"
-                  fill="#6f6556"
+                  fill="var(--chart-label)"
                   fontSize="9.5"
                   fontFamily="Cascadia Mono, Consolas, monospace"
                 >
@@ -646,7 +646,7 @@ export function TrafficChart({
                   x={cpuPadL + cpuPlotW / 2}
                   y={vbH - 4}
                   textAnchor="middle"
-                  fill="#6f6556"
+                  fill="var(--chart-label)"
                   fontSize="9.5"
                   fontFamily="Cascadia Mono, Consolas, monospace"
                 >
@@ -656,7 +656,7 @@ export function TrafficChart({
                   x={cpuVbW - cpuPadR}
                   y={vbH - 4}
                   textAnchor="end"
-                  fill="#7ec8c8"
+                  fill="var(--ip-self)"
                   fontSize="9.5"
                   fontFamily="Cascadia Mono, Consolas, monospace"
                 >
