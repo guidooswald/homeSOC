@@ -57,6 +57,17 @@ function formatClock(tsMs: number): string {
   });
 }
 
+function formatLastSeenAgo(lastSeenMs: number | null | undefined, nowMs: number | undefined): string {
+  if (!lastSeenMs) return "closed";
+  const refMs = nowMs ?? Date.now();
+  const diffSecs = Math.max(0, Math.floor((refMs - lastSeenMs) / 1000));
+  if (diffSecs < 60) return `${diffSecs}s ago`;
+  const mins = Math.floor(diffSecs / 60);
+  const secs = diffSecs % 60;
+  if (mins < 60) return secs > 0 && mins < 5 ? `${mins}m ${secs}s ago` : `${mins}m ago`;
+  return `${Math.floor(mins / 60)}h ago`;
+}
+
 function formatEndpoint(addr: string | null, port: number | null): string {
   if (!addr && port === null) return "—";
   const a = addr ?? "*";
@@ -1178,7 +1189,10 @@ export function ProcessTrafficView({
 
             <div className="section-card proc-sockets-card">
               <div className="section-title">
-                <span>ACTIVE SOCKETS ({selectedProc.connections.length})</span>
+                <span>
+                  SOCKETS ({selectedProc.connections.filter((c) => c.active !== false).length} OPEN ·{" "}
+                  {selectedProc.connections.filter((c) => c.active === false).length} RECENT)
+                </span>
                 <span className="muted">
                   TCP:{selectedProc.tcp_count} (EST:{selectedProc.established_count} LSN:
                   {selectedProc.listen_count}) · UDP:{selectedProc.udp_count}
@@ -1186,7 +1200,7 @@ export function ProcessTrafficView({
               </div>
               {selectedProc.connections.length === 0 ? (
                 <div className="muted" style={{ fontSize: 11.5 }}>
-                  No currently bound TCP or UDP sockets (historical traffic retained).
+                  No active or recent (30m) TCP or UDP sockets.
                 </div>
               ) : (
                 <>
@@ -1205,6 +1219,7 @@ export function ProcessTrafficView({
                           <th>LOCAL</th>
                           <th>REMOTE</th>
                           <th className="text-right">TRAFFIC</th>
+                          <th className="text-right">LAST SEEN</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1212,20 +1227,26 @@ export function ProcessTrafficView({
                           const lanMatch = conn.remote_addr
                             ? lanByIp.get(conn.remote_addr)
                             : undefined;
+                          const isClosed = conn.active === false;
                           return (
-                            <tr key={`${conn.protocol}-${conn.local_port}-${conn.remote_addr ?? "none"}-${conn.remote_port ?? 0}-${idx}`}>
+                            <tr
+                              key={`${conn.protocol}-${conn.local_port}-${conn.remote_addr ?? "none"}-${conn.remote_port ?? 0}-${idx}`}
+                              className={isClosed ? "proc-conn-closed" : undefined}
+                            >
                               <td className="mono-strong proc-col-nowrap">{conn.protocol}</td>
                               <td className="proc-col-nowrap">
                                 <span
                                   className={
-                                    conn.state === "ESTABLISHED"
-                                      ? "proc-state-est"
-                                      : conn.state === "LISTEN"
-                                        ? "proc-state-listen"
-                                        : "muted"
+                                    isClosed
+                                      ? "muted"
+                                      : conn.state === "ESTABLISHED"
+                                        ? "proc-state-est"
+                                        : conn.state === "LISTEN"
+                                          ? "proc-state-listen"
+                                          : "muted"
                                   }
                                 >
-                                  {conn.state}
+                                  {isClosed ? `CLOSED (${conn.state})` : conn.state}
                                 </span>
                               </td>
                               <td className="proc-col-nowrap">
@@ -1270,6 +1291,15 @@ export function ProcessTrafficView({
                                   </div>
                                 ) : (
                                   <span className="muted">—</span>
+                                )}
+                              </td>
+                              <td className="text-right proc-col-nowrap">
+                                {isClosed ? (
+                                  <span className="muted">
+                                    {formatLastSeenAgo(conn.last_seen_ms, snapshot?.now_ms)}
+                                  </span>
+                                ) : (
+                                  <span className="proc-state-est">OPEN</span>
                                 )}
                               </td>
                             </tr>

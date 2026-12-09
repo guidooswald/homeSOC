@@ -1878,6 +1878,10 @@ body,
   vertical-align: middle;
 }
 
+.proc-conn-closed {
+  opacity: 0.72;
+}
+
 .proc-col-nowrap {
   white-space: nowrap;
 }

@@ -309,10 +309,14 @@ export function App() {
   });
   const [procInspectorWidth, setProcInspectorWidth] = useState<number>(() => {
     try {
+      const isCustom = localStorage.getItem("homesoc.ui.procInspectorWidthCustom") === "1";
       const raw = Number(localStorage.getItem("homesoc.ui.procInspectorWidth"));
-      return Number.isFinite(raw) && raw >= 320 && raw <= 1400 ? raw : 600;
+      if (Number.isFinite(raw) && raw >= 320 && raw <= 1400 && (isCustom || raw !== 600)) {
+        return raw;
+      }
+      return 750;
     } catch {
-      return 600;
+      return 750;
     }
   });
   const [wifiInspectorWidth, setWifiInspectorWidth] = useState<number>(() => {
@@ -749,7 +753,14 @@ export function App() {
           if (activeView === "wifi") {
             setWifiInspectorWidth(Math.round(clamped));
           } else {
-            setProcInspectorWidth(Math.round(clamped));
+            const rounded = Math.round(clamped);
+            setProcInspectorWidth(rounded);
+            try {
+              localStorage.setItem("homesoc.ui.procInspectorWidth", String(rounded));
+              localStorage.setItem("homesoc.ui.procInspectorWidthCustom", "1");
+            } catch {
+              // Ignore storage errors
+            }
           }
           return;
         }
@@ -1443,7 +1454,15 @@ export function App() {
           inspectorWidth={procInspectorWidth}
           draggingSplit={draggingSplit}
           onSplitterPointerDown={handleSplitterPointerDown}
-          onResetSplitter={() => setProcInspectorWidth(600)}
+          onResetSplitter={() => {
+            setProcInspectorWidth(750);
+            try {
+              localStorage.removeItem("homesoc.ui.procInspectorWidth");
+              localStorage.removeItem("homesoc.ui.procInspectorWidthCustom");
+            } catch {
+              // Ignore storage errors
+            }
+          }}
         />
       ) : activeView === "wifi" ? (
         <WifiView

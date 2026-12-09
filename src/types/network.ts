@@ -243,6 +243,8 @@ export interface ProcessConnection {
   state: string;
   rx_bytes?: number;
   tx_bytes?: number;
+  active?: boolean;
+  last_seen_ms?: number | null;
 }
 
 export interface ProcessTrafficSample {

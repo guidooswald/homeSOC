@@ -246,6 +246,10 @@ pub struct TrafficSnapshot {
     pub cpu_samples: Vec<CpuSample>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessConnection {
     pub protocol: String,
@@ -260,6 +264,10 @@ pub struct ProcessConnection {
     pub rx_bytes: u64,
     #[serde(default)]
     pub tx_bytes: u64,
+    #[serde(default = "default_true")]
+    pub active: bool,
+    #[serde(default)]
+    pub last_seen_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

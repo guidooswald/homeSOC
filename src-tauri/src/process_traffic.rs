@@ -39,7 +39,8 @@ use crate::models::{
 const MAX_HISTORY_SECS: i64 = 3600;
 const FIVE_MIN_MS: i64 = 300_000;
 const SPARKLINE_BUCKETS: usize = 61;
-const MAX_CONNECTIONS_PER_PROC: usize = 100;
+const MAX_CONNECTIONS_PER_PROC: usize = 250;
+const SOCKET_RETENTION_MS: i64 = 30 * 60 * 1000;
 const MAX_ENDPOINT_MAP_LEN: usize = 16_384;
 const DNS_POSITIVE_TTL_SECS: u64 = 1800;
 const DNS_NEGATIVE_TTL_SECS: u64 = 600;
@@ -820,10 +821,18 @@ impl ProcessTrafficMonitor {
                 rec.exe_path = query_process_exe_path(rec.pid);
                 rec.exe_queried = true;
             }
-            rec.connections = live_sockets.remove(&rec.pid).unwrap_or_default();
+            let prev_connections = std::mem::take(&mut rec.connections);
+            let mut current = live_sockets.remove(&rec.pid).unwrap_or_default();
+            for conn in &mut current {
+                conn.active = true;
+                conn.last_seen_ms = Some(now_ms);
+            }
+
             if let Some(pid_pending) = pending_sockets.remove(&rec.pid) {
                 for ((lp, remote), (rx, tx)) in pid_pending {
-                    if let Some(matched) = find_matching_connection(&rec.connections, lp, remote) {
+                    if let Some(matched) = find_matching_connection(&current, lp, remote)
+                        .or_else(|| find_matching_connection(&prev_connections, lp, remote))
+                    {
                         let key = SocketKey::from_conn(matched);
                         let tot = rec.socket_totals.entry(key).or_insert((0, 0));
                         tot.0 = tot.0.saturating_add(rx);
@@ -831,18 +840,49 @@ impl ProcessTrafficMonitor {
                     }
                 }
             }
-            let live_keys: HashSet<SocketKey> = rec
-                .connections
-                .iter()
-                .map(SocketKey::from_conn)
-                .collect();
-            rec.socket_totals.retain(|k, _| live_keys.contains(k));
-            for conn in &mut rec.connections {
+
+            let live_keys: HashSet<SocketKey> =
+                current.iter().map(SocketKey::from_conn).collect();
+            let mut merged = current;
+            for mut old in prev_connections {
+                let key = SocketKey::from_conn(&old);
+                if !live_keys.contains(&key) {
+                    old.active = false;
+                    let seen = old.last_seen_ms.get_or_insert(now_ms);
+                    if now_ms.saturating_sub(*seen) <= SOCKET_RETENTION_MS {
+                        merged.push(old);
+                    }
+                }
+            }
+
+            let retained_keys: HashSet<SocketKey> =
+                merged.iter().map(SocketKey::from_conn).collect();
+            rec.socket_totals.retain(|k, _| retained_keys.contains(k));
+            for conn in &mut merged {
                 if let Some(&(rx, tx)) = rec.socket_totals.get(&SocketKey::from_conn(conn)) {
                     conn.rx_bytes = rx;
                     conn.tx_bytes = tx;
                 }
             }
+
+            merged.sort_by(|a, b| {
+                b.active
+                    .cmp(&a.active)
+                    .then_with(|| {
+                        if !a.active && !b.active {
+                            b.last_seen_ms.cmp(&a.last_seen_ms)
+                        } else {
+                            std::cmp::Ordering::Equal
+                        }
+                    })
+                    .then_with(|| {
+                        b.rx_bytes
+                            .saturating_add(b.tx_bytes)
+                            .cmp(&a.rx_bytes.saturating_add(a.tx_bytes))
+                    })
+            });
+            merged.truncate(MAX_CONNECTIONS_PER_PROC);
+            rec.connections = merged;
         }
 
         // Attribute any pending traffic for short-lived processes that already exited before the tick
@@ -1044,6 +1084,9 @@ impl ProcessTrafficMonitor {
             let mut established_count = 0usize;
             let mut listen_count = 0usize;
             for c in &filtered_conns {
+                if !c.active {
+                    continue;
+                }
                 if c.protocol == "TCP" {
                     tcp_count += 1;
                     if c.state == "ESTABLISHED" {
@@ -1589,6 +1632,8 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
                         state,
                         rx_bytes: 0,
                         tx_bytes: 0,
+                        active: true,
+                        last_seen_ms: None,
                     });
                 }
             }
@@ -1623,6 +1668,8 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
                         state,
                         rx_bytes: 0,
                         tx_bytes: 0,
+                        active: true,
+                        last_seen_ms: None,
                     });
                 }
             }
@@ -1646,6 +1693,8 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
                         state: "BOUND".to_string(),
                         rx_bytes: 0,
                         tx_bytes: 0,
+                        active: true,
+                        last_seen_ms: None,
                     });
                 }
             }
@@ -1669,6 +1718,8 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
                         state: "BOUND".to_string(),
                         rx_bytes: 0,
                         tx_bytes: 0,
+                        active: true,
+                        last_seen_ms: None,
                     });
                 }
             }
@@ -1965,6 +2016,8 @@ mod tests {
                     state: "ESTABLISHED".to_string(),
                     rx_bytes: 0,
                     tx_bytes: 0,
+                    active: true,
+                    last_seen_ms: None,
                 },
                 ProcessConnection {
                     protocol: "TCP".to_string(),
@@ -1976,6 +2029,8 @@ mod tests {
                     state: "ESTABLISHED".to_string(),
                     rx_bytes: 0,
                     tx_bytes: 0,
+                    active: true,
+                    last_seen_ms: None,
                 },
                 ProcessConnection {
                     protocol: "TCP".to_string(),
@@ -1987,6 +2042,8 @@ mod tests {
                     state: "ESTABLISHED".to_string(),
                     rx_bytes: 0,
                     tx_bytes: 0,
+                    active: true,
+                    last_seen_ms: None,
                 },
             ],
         );
@@ -2002,6 +2059,8 @@ mod tests {
                 state: "LISTEN".to_string(),
                 rx_bytes: 0,
                 tx_bytes: 0,
+                active: true,
+                last_seen_ms: None,
             }],
         );
 
@@ -2085,6 +2144,8 @@ mod tests {
                         state: "LISTEN".to_string(),
                         rx_bytes: 0,
                         tx_bytes: 0,
+                        active: true,
+                        last_seen_ms: None,
                     }],
                 );
             }
@@ -2170,6 +2231,8 @@ mod tests {
                 state: "ESTABLISHED".to_string(),
                 rx_bytes: 0,
                 tx_bytes: 0,
+                active: true,
+                last_seen_ms: None,
             }],
         );
         monitor.record_tick(now_ms, HashMap::new(), &procs, sockets);
@@ -2245,6 +2308,8 @@ mod tests {
                     state: "LISTEN".to_string(),
                     rx_bytes: 0,
                     tx_bytes: 0,
+                    active: true,
+                    last_seen_ms: None,
                 },
                 ProcessConnection {
                     protocol: "TCP".to_string(),
@@ -2256,6 +2321,8 @@ mod tests {
                     state: "ESTABLISHED".to_string(),
                     rx_bytes: 0,
                     tx_bytes: 0,
+                    active: true,
+                    last_seen_ms: None,
                 },
                 ProcessConnection {
                     protocol: "TCP".to_string(),
@@ -2267,6 +2334,8 @@ mod tests {
                     state: "ESTABLISHED".to_string(),
                     rx_bytes: 0,
                     tx_bytes: 0,
+                    active: true,
+                    last_seen_ms: None,
                 },
                 ProcessConnection {
                     protocol: "TCP".to_string(),
@@ -2278,6 +2347,8 @@ mod tests {
                     state: "ESTABLISHED".to_string(),
                     rx_bytes: 0,
                     tx_bytes: 0,
+                    active: true,
+                    last_seen_ms: None,
                 },
             ],
         );
@@ -2410,6 +2481,8 @@ mod tests {
                         state: "ESTABLISHED".to_string(),
                         rx_bytes: 0,
                         tx_bytes: 0,
+                        active: true,
+                        last_seen_ms: None,
                     },
                     ProcessConnection {
                         protocol: "TCP".to_string(),
@@ -2421,6 +2494,8 @@ mod tests {
                         state: "ESTABLISHED".to_string(),
                         rx_bytes: 0,
                         tx_bytes: 0,
+                        active: true,
+                        last_seen_ms: None,
                     },
                 ],
             );
@@ -2441,5 +2516,56 @@ mod tests {
         assert_eq!(conns[0].tx_bytes, 500);
         assert_eq!(conns[1].rx_bytes, 900);
         assert_eq!(conns[1].tx_bytes, 0);
+    }
+
+    #[test]
+    fn retains_closed_sockets_for_30_minutes_with_last_seen_and_prunes_after() {
+        let local_ips = HashSet::from([
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 240)),
+        ]);
+        let monitor = ProcessTrafficMonitor::with_local_ips(local_ips);
+        let pid = 888;
+        let mut live_procs = HashMap::new();
+        live_procs.insert(pid, "client.exe".to_string());
+
+        let t0 = 1_700_000_000_000i64;
+        let mut s0 = HashMap::new();
+        s0.insert(
+            pid,
+            vec![ProcessConnection {
+                protocol: "TCP".to_string(),
+                local_addr: "192.168.1.240".to_string(),
+                local_port: 53000,
+                remote_addr: Some("8.8.8.8".to_string()),
+                remote_port: Some(443),
+                remote_hostname: None,
+                state: "ESTABLISHED".to_string(),
+                rx_bytes: 0,
+                tx_bytes: 0,
+                active: true,
+                last_seen_ms: None,
+            }],
+        );
+        monitor.record_tick(t0, HashMap::new(), &live_procs, s0);
+
+        let t1 = t0 + 10_000;
+        monitor.record_tick(t1, HashMap::new(), &live_procs, HashMap::new());
+        let snap1 = monitor.snapshot_at(t1, 300, TrafficFilterMode::None);
+        assert_eq!(snap1.processes.len(), 1);
+        assert_eq!(snap1.processes[0].connections.len(), 1);
+        assert!(!snap1.processes[0].connections[0].active);
+        assert_eq!(snap1.processes[0].connections[0].last_seen_ms, Some(t0));
+        assert_eq!(snap1.processes[0].established_count, 0);
+
+        let t2 = t0 + 29 * 60 * 1000 + 59 * 1000;
+        monitor.record_tick(t2, HashMap::new(), &live_procs, HashMap::new());
+        let snap2 = monitor.snapshot_at(t2, 300, TrafficFilterMode::None);
+        assert_eq!(snap2.processes[0].connections.len(), 1);
+
+        let t3 = t0 + 30 * 60 * 1000 + 1000;
+        monitor.record_tick(t3, HashMap::new(), &live_procs, HashMap::new());
+        let snap3 = monitor.snapshot_at(t3, 300, TrafficFilterMode::None);
+        assert!(snap3.processes.is_empty() || snap3.processes[0].connections.is_empty());
     }
 }
