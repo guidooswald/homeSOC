@@ -1,5 +1,5 @@
 import { RefObject, useState } from "react";
-import { DeviceInfo, TrustStatus } from "../types/network";
+import { DeviceInfo, ScanResult, TrustStatus } from "../types/network";
 import {
   explainCategory,
   explainLatency,
@@ -12,6 +12,7 @@ import {
 } from "../utils/explanations";
 import { CategoryIcon, categoryIconTone, DEVICE_CATEGORIES } from "./CategoryIcon";
 import { classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
+import { SummaryCards } from "./SummaryCards";
 import { TuiTooltip } from "./TuiTooltip";
 import { ExternalIpInfoLink } from "./ExternalIpInfoLink";
 
@@ -128,6 +129,8 @@ export type SortDir = "asc" | "desc";
 
 interface DeviceTableProps {
   devices: DeviceInfo[];
+  allDevices: DeviceInfo[];
+  scanResult: ScanResult | null;
   totalCount: number;
   selectedId: string | null;
   onSelect: (id: string) => void;
@@ -156,6 +159,8 @@ const TRUST_TOKEN: Record<TrustStatus, string> = {
 
 export function DeviceTable({
   devices,
+  allDevices,
+  scanResult,
   totalCount,
   selectedId,
   onSelect,
@@ -192,6 +197,10 @@ export function DeviceTable({
         <span className="pane-header-meta">
           MATCH {devices.length}/{totalCount}
         </span>
+      </div>
+
+      <div className="lan-telemetry-bar">
+        <SummaryCards devices={allDevices} scanResult={scanResult} />
       </div>
 
       <div className="matrix-grep-bar">

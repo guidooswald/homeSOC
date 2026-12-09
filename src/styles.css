@@ -274,6 +274,15 @@ body,
 }
 
 /* Inline Telemetry Strip */
+.lan-telemetry-bar {
+  display: flex;
+  align-items: center;
+  padding: 5px 10px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
 .telemetry-strip {
   display: flex;
   align-items: center;

@@ -1403,7 +1403,6 @@ export function App() {
         processCount={processSnapshot?.processes.length ?? 0}
         wifiCount={wifiSnapshot?.networks.length ?? 0}
         devices={devices}
-        scanResult={scanResult}
         interfaces={interfaces}
         showVirtual={showVirtual}
         onToggleVirtual={setShowVirtual}
@@ -1493,6 +1492,8 @@ export function App() {
 
           <DeviceTable
             devices={filteredDevices}
+            allDevices={devices}
+            scanResult={scanResult}
             totalCount={devices.length}
             selectedId={selectedDeviceId}
             onSelect={setSelectedDeviceId}

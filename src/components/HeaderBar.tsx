@@ -1,7 +1,6 @@
 import { AppTheme, RuntimeMode } from "../api/client";
-import { DeviceInfo, NetworkInterface, ScanProgress, ScanResult } from "../types/network";
+import { DeviceInfo, NetworkInterface, ScanProgress } from "../types/network";
 import { FIELD_EXPLANATIONS } from "../utils/explanations";
-import { SummaryCards } from "./SummaryCards";
 import { TuiTooltip } from "./TuiTooltip";
 
 export type ProfileMode = "quick" | "standard" | "custom";
@@ -16,7 +15,6 @@ interface HeaderBarProps {
   processCount: number;
   wifiCount: number;
   devices: DeviceInfo[];
-  scanResult: ScanResult | null;
   interfaces: NetworkInterface[];
   showVirtual: boolean;
   onToggleVirtual: (show: boolean) => void;
@@ -49,7 +47,6 @@ export function HeaderBar({
   processCount,
   wifiCount,
   devices,
-  scanResult,
   interfaces,
   showVirtual,
   onToggleVirtual,
@@ -142,7 +139,6 @@ export function HeaderBar({
         </div>
 
         <div className="tui-session-right">
-          <SummaryCards devices={devices} scanResult={scanResult} />
           <TuiTooltip {...FIELD_EXPLANATIONS.themeToggle}>
             <button
               type="button"
