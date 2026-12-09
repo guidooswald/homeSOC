@@ -537,3 +537,11 @@ export interface WifiScanSnapshot {
   status_note: string | null;
   retention_secs?: number;
 }
+
+export interface InstalledBrowser {
+  id: string;
+  name: string;
+  exe_path: string;
+  supports_incognito: boolean;
+  incognito_flag: string;
+}

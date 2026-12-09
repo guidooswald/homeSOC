@@ -1,3 +1,5 @@
+import { PortInfo } from "../types/network";
+
 export type IpScope = "self" | "lan" | "external" | "none";
 
 function normalizeIpString(rawAddr: string): string {
@@ -123,7 +125,57 @@ export function ipScopeLabel(scope: IpScope): string {
   }
 }
 
+const HTTP_PORT_SET = new Set([
+  80, 81, 443, 631, 3000, 4000, 4443, 5000, 5001, 5601, 5800, 7443, 8000, 8001,
+  8008, 8080, 8081, 8088, 8096, 8123, 8200, 8443, 8880, 8888, 9000, 9090, 9443,
+  10000, 32400,
+]);
+
 const HTTPS_PORTS = new Set([443, 4443, 5001, 5986, 6443, 7443, 8443, 9443, 10443]);
+
+export function sanitizeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildPortHttpUrl(ip: string, p: PortInfo): string | null {
+  const host = ip.trim();
+  if (!host || host === "—") return null;
+
+  const svcLower = p.service.toLowerCase();
+  const looksWeb =
+    p.http_status !== null ||
+    p.tls !== null ||
+    HTTP_PORT_SET.has(p.port) ||
+    svcLower.includes("http") ||
+    svcLower.includes("web") ||
+    svcLower.includes("admin") ||
+    svcLower.includes("plex") ||
+    svcLower.includes("jellyfin") ||
+    svcLower.includes("home assistant") ||
+    svcLower.includes("synology") ||
+    svcLower.includes("ipp");
+
+  if (!looksWeb) return null;
+
+  const isHttps =
+    p.tls !== null ||
+    svcLower.includes("https") ||
+    HTTPS_PORTS.has(p.port);
+  const scheme = isHttps ? "https" : "http";
+  const defaultPort = isHttps ? 443 : 80;
+  const portSuffix = p.port === defaultPort ? "" : `:${p.port}`;
+
+  return sanitizeHttpUrl(`${scheme}://${host}${portSuffix}/`);
+}
 
 export function buildIpWebUrl(
   rawAddr: string | null | undefined,

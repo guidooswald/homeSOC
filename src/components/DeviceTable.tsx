@@ -11,10 +11,11 @@ import {
   TRUST_EXPLANATIONS,
 } from "../utils/explanations";
 import { CategoryIcon, categoryIconTone, DEVICE_CATEGORIES } from "./CategoryIcon";
-import { classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
+import { buildIpWebUrl, buildPortHttpUrl, classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
 import { SummaryCards } from "./SummaryCards";
 import { TuiTooltip } from "./TuiTooltip";
 import { ExternalIpInfoLink } from "./ExternalIpInfoLink";
+import { useUrlOpener } from "../context/UrlOpenContext";
 
 export type FilterKey =
   | "all"
@@ -176,6 +177,7 @@ export function DeviceTable({
   onUpdateCategory,
   selfIps,
 }: DeviceTableProps) {
+  const { openUrlPrompt } = useUrlOpener();
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const sortArrow = (key: SortKey) =>
     sortBy === key ? (sortDir === "asc" ? " ▲" : " ▼") : "";
@@ -428,14 +430,37 @@ export function DeviceTable({
                         const scope = device.is_local_host
                           ? "self"
                           : classifyIpScope(device.ip, selfIps);
+                        const extHref = scope === "external" ? buildIpWebUrl(device.ip) : null;
                         return (
                           <div className="ip-endpoint-wrap">
-                            <span
-                              className={`ip-addr ${ipScopeClass(scope)}`}
-                              title={ipScopeLabel(scope) || undefined}
-                            >
-                              {device.ip}
-                            </span>
+                            {extHref ? (
+                              <span
+                                className={`ip-addr ip-addr-clickable ${ipScopeClass(scope)}`}
+                                role="button"
+                                tabIndex={0}
+                                title={`${ipScopeLabel(scope)} · Click to open ${extHref}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openUrlPrompt(extHref, `EXTERNAL IP · ${device.ip}`);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    openUrlPrompt(extHref, `EXTERNAL IP · ${device.ip}`);
+                                  }
+                                }}
+                              >
+                                {device.ip}
+                              </span>
+                            ) : (
+                              <span
+                                className={`ip-addr ${ipScopeClass(scope)}`}
+                                title={ipScopeLabel(scope) || undefined}
+                              >
+                                {device.ip}
+                              </span>
+                            )}
                             {scope === "external" && (
                               <ExternalIpInfoLink addr={device.ip} />
                             )}
@@ -490,17 +515,48 @@ export function DeviceTable({
                         <span className="muted">--</span>
                       ) : (
                         <div className="port-chips">
-                          {device.open_ports.slice(0, 7).map((p) => (
-                            <TuiTooltip key={p.port} {...explainPort(p)}>
-                              <span
-                                className={`port-chip ${
-                                  p.risk_note ? "port-chip-risk" : ""
-                                }`}
-                              >
-                                {p.port}:{p.service}
-                              </span>
-                            </TuiTooltip>
-                          ))}
+                          {device.open_ports.slice(0, 7).map((p) => {
+                            const httpUrl = buildPortHttpUrl(device.ip, p);
+                            return (
+                              <TuiTooltip key={p.port} {...explainPort(p)}>
+                                <span
+                                  className={`port-chip ${
+                                    p.risk_note ? "port-chip-risk" : ""
+                                  } ${httpUrl ? "port-chip-link" : ""}`}
+                                  role={httpUrl ? "button" : undefined}
+                                  tabIndex={httpUrl ? 0 : undefined}
+                                  title={httpUrl ? `Open ${httpUrl}` : undefined}
+                                  onClick={
+                                    httpUrl
+                                      ? (e) => {
+                                          e.stopPropagation();
+                                          openUrlPrompt(
+                                            httpUrl,
+                                            `${device.ip}:${p.port} (${p.service})`
+                                          );
+                                        }
+                                      : undefined
+                                  }
+                                  onKeyDown={
+                                    httpUrl
+                                      ? (e) => {
+                                          if (e.key === "Enter" || e.key === " ") {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            openUrlPrompt(
+                                              httpUrl,
+                                              `${device.ip}:${p.port} (${p.service})`
+                                            );
+                                          }
+                                        }
+                                      : undefined
+                                  }
+                                >
+                                  {p.port}:{p.service}
+                                </span>
+                              </TuiTooltip>
+                            );
+                          })}
                           {device.open_ports.length > 7 && (
                             <TuiTooltip
                               title={`+${device.open_ports.length - 7} MORE PORTS`}

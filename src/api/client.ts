@@ -6,6 +6,7 @@ import {
   DeepInvestigationResult,
   DeviceMetaUpdate,
   ImportInventoryResult,
+  InstalledBrowser,
   InventoryInfo,
   NetworkInterface,
   ProcessTrafficSnapshot,
@@ -271,4 +272,26 @@ export type AppTheme = "dark" | "bright";
 export async function setWindowTheme(theme: AppTheme): Promise<void> {
   if (!isTauri()) return;
   await invoke("set_window_theme", { theme });
+}
+
+export async function listInstalledBrowsers(): Promise<InstalledBrowser[]> {
+  if (isTauri()) {
+    return invoke<InstalledBrowser[]>("list_installed_browsers");
+  }
+  return apiRequest<InstalledBrowser[]>("/api/browsers");
+}
+
+export async function openUrlInBrowser(
+  url: string,
+  browserId: string,
+  incognito = false
+): Promise<void> {
+  if (isTauri()) {
+    await invoke("open_url_in_browser", { url, browserId, incognito });
+    return;
+  }
+  await apiRequest<{ ok: boolean }>("/api/open-url", {
+    method: "POST",
+    body: JSON.stringify({ url, browser_id: browserId, incognito }),
+  });
 }

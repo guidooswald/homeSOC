@@ -63,6 +63,7 @@ import {
   SortKey,
 } from "./components/DeviceTable";
 import { DeviceDetailPanel } from "./components/DeviceDetailPanel";
+import { UrlOpenProvider } from "./context/UrlOpenContext";
 import { TuiTooltip } from "./components/TuiTooltip";
 import { FIELD_EXPLANATIONS } from "./utils/explanations";
 
@@ -1393,7 +1394,8 @@ export function App() {
   };
 
   return (
-    <div className="app-shell">
+    <UrlOpenProvider>
+      <div className="app-shell">
       <HeaderBar
         runtimeMode={runtimeMode}
         theme={theme}
@@ -1586,7 +1588,8 @@ export function App() {
           </div>
         </TuiTooltip>
       </footer>
-    </div>
+      </div>
+    </UrlOpenProvider>
   );
 }
 

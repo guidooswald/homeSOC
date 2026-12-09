@@ -17,11 +17,12 @@ use tokio::sync::{broadcast, Mutex};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
+use homesoc_lib::browser::{detect_installed_browsers, open_url_in_browser as launch_browser_url};
 use homesoc_lib::dhcp_sniffer::{start_dhcp_listener, DhcpMonitor};
 use homesoc_lib::investigator;
 use homesoc_lib::models::{
     DeepInvestigationProgress, DeepInvestigationRequest, DeepInvestigationResult,
-    DeviceMetaUpdate, ImportInventoryResult, InventoryInfo, NetworkInterface,
+    DeviceMetaUpdate, ImportInventoryResult, InstalledBrowser, InventoryInfo, NetworkInterface,
     ProcessTrafficSnapshot, ScanProgress, ScanRequest, ScanResult, StoredDeviceRecord,
     TrafficSnapshot, WifiScanSnapshot,
 };
@@ -218,6 +219,31 @@ async fn import_inventory_handler(
     Ok(Json(res))
 }
 
+async fn list_browsers_handler() -> Result<Json<Vec<InstalledBrowser>>, ApiError> {
+    let browsers = tokio::task::spawn_blocking(detect_installed_browsers)
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to enumerate browsers: {e}")))?;
+    Ok(Json(browsers))
+}
+
+#[derive(Deserialize)]
+struct OpenUrlRequest {
+    url: String,
+    browser_id: String,
+    #[serde(default)]
+    incognito: bool,
+}
+
+async fn open_url_handler(
+    Json(req): Json<OpenUrlRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    tokio::task::spawn_blocking(move || launch_browser_url(&req.url, &req.browser_id, req.incognito))
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to launch browser task: {e}")))?
+        .map_err(ApiError::bad_request)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
 #[derive(Deserialize)]
 struct TrafficQuery {
     interface: Option<String>,
@@ -365,6 +391,8 @@ async fn main() {
         .route("/api/traffic", get(get_traffic_handler))
         .route("/api/processes/traffic", get(get_process_traffic_handler))
         .route("/api/wifi/scan", get(scan_wifi_handler))
+        .route("/api/browsers", get(list_browsers_handler))
+        .route("/api/open-url", post(open_url_handler))
         .route("/api/investigate", post(start_deep_investigation_handler))
         .route(
             "/api/investigate/cancel",

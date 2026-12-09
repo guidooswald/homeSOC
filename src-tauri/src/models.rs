@@ -607,3 +607,12 @@ pub struct WifiScanSnapshot {
     #[serde(default)]
     pub retention_secs: u64,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstalledBrowser {
+    pub id: String,
+    pub name: String,
+    pub exe_path: String,
+    pub supports_incognito: bool,
+    pub incognito_flag: String,
+}

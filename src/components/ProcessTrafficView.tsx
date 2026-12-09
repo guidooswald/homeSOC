@@ -20,6 +20,7 @@ import { buildIpWebUrl, classifyIpScope, ipScopeClass, ipScopeLabel } from "../u
 import { formatBytes, formatRate } from "./TrafficChart";
 import { TuiTooltip } from "./TuiTooltip";
 import { ExternalIpInfoLink } from "./ExternalIpInfoLink";
+import { useUrlOpener } from "../context/UrlOpenContext";
 
 type ProcFilterKey = "all" | "active" | "established" | "listening";
 type ProcSortKey = "traffic5m" | "live" | "name" | "sockets";
@@ -73,6 +74,7 @@ function ColoredEndpoint({
   selfIps: ReadonlySet<string>;
   clickable?: boolean;
 }) {
+  const { openUrlPrompt } = useUrlOpener();
   if (!addr && port === null) {
     return <span className="muted">—</span>;
   }
@@ -89,9 +91,15 @@ function ColoredEndpoint({
         <a
           className="proc-col-nowrap ip-link"
           href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={title ? `${title} · Open ${href} in new tab` : `Open ${href} in new tab`}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openUrlPrompt(
+              href,
+              `REMOTE ENDPOINT · ${hostText}${port !== null ? `:${port}` : ""}`
+            );
+          }}
+          title={title ? `${title} · Open ${href}` : `Open ${href}`}
         >
           <span className={`ip-addr ${ipScopeClass(scope)}`}>{hostText}</span>
           {port !== null && <span className="ip-port">:{port}</span>}

@@ -1,3 +1,4 @@
+import { useUrlOpener } from "../context/UrlOpenContext";
 import { buildShodanHostUrl } from "../utils/ipScope";
 
 interface ExternalIpInfoLinkProps {
@@ -6,6 +7,7 @@ interface ExternalIpInfoLinkProps {
 }
 
 export function ExternalIpInfoLink({ addr, port }: ExternalIpInfoLinkProps) {
+  const { openUrlPrompt } = useUrlOpener();
   const href = buildShodanHostUrl(addr, port);
   if (!href) return null;
 
@@ -19,9 +21,11 @@ export function ExternalIpInfoLink({ addr, port }: ExternalIpInfoLinkProps) {
     <a
       className="ip-info-link"
       href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openUrlPrompt(href, `SHODAN HOST LOOKUP · ${label}`);
+      }}
       aria-label={`Lookup ${label} on Shodan`}
       title={`Inspect ${label} on Shodan — owner/ASN, open ports, service banners, TLS certs & CVEs`}
     >

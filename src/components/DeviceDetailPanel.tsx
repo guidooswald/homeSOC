@@ -4,7 +4,6 @@ import {
   DeepInvestigationResult,
   DeviceInfo,
   MdnsService,
-  PortInfo,
   TrustStatus,
 } from "../types/network";
 import {
@@ -21,9 +20,17 @@ import {
   TRUST_EXPLANATIONS,
 } from "../utils/explanations";
 import { CategoryIcon, categoryIconTone, DEVICE_CATEGORIES } from "./CategoryIcon";
-import { buildIpWebUrl, classifyIpScope, ipScopeClass, ipScopeLabel } from "../utils/ipScope";
+import {
+  buildIpWebUrl,
+  buildPortHttpUrl,
+  classifyIpScope,
+  ipScopeClass,
+  ipScopeLabel,
+  sanitizeHttpUrl,
+} from "../utils/ipScope";
 import { TuiTooltip } from "./TuiTooltip";
 import { ExternalIpInfoLink } from "./ExternalIpInfoLink";
+import { useUrlOpener } from "../context/UrlOpenContext";
 
 interface DeviceDetailPanelProps {
   device: DeviceInfo | null;
@@ -51,58 +58,6 @@ const TRUST_BTNS: { status: TrustStatus; label: string }[] = [
   { status: "untrusted", label: "[UNTR]" },
 ];
 
-const HTTP_PORT_SET = new Set([
-  80, 81, 443, 631, 3000, 4000, 4443, 5000, 5001, 5601, 5800, 7443, 8000, 8001,
-  8008, 8080, 8081, 8088, 8096, 8123, 8200, 8443, 8880, 8888, 9000, 9090, 9443,
-  10000, 32400,
-]);
-
-const HTTPS_PORT_SET = new Set([443, 4443, 5001, 5986, 6443, 7443, 8443, 9443]);
-
-function sanitizeHttpUrl(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  try {
-    const parsed = new URL(raw.trim());
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function buildPortHttpUrl(ip: string, p: PortInfo): string | null {
-  const host = ip.trim();
-  if (!host || host === "—") return null;
-
-  const svcLower = p.service.toLowerCase();
-  const looksWeb =
-    p.http_status !== null ||
-    p.tls !== null ||
-    HTTP_PORT_SET.has(p.port) ||
-    svcLower.includes("http") ||
-    svcLower.includes("web") ||
-    svcLower.includes("admin") ||
-    svcLower.includes("plex") ||
-    svcLower.includes("jellyfin") ||
-    svcLower.includes("home assistant") ||
-    svcLower.includes("synology") ||
-    svcLower.includes("ipp");
-
-  if (!looksWeb) return null;
-
-  const isHttps =
-    p.tls !== null ||
-    svcLower.includes("https") ||
-    HTTPS_PORT_SET.has(p.port);
-  const scheme = isHttps ? "https" : "http";
-  const defaultPort = isHttps ? 443 : 80;
-  const portSuffix = p.port === defaultPort ? "" : `:${p.port}`;
-
-  return sanitizeHttpUrl(`${scheme}://${host}${portSuffix}/`);
-}
-
 function buildMdnsHttpUrl(ip: string, svc: MdnsService): string | null {
   const host = ip.trim();
   if (!host || host === "—" || svc.port <= 0) return null;
@@ -129,6 +84,7 @@ export function DeviceDetailPanel({
   onStartDeepInvestigation,
   onCancelDeepInvestigation,
 }: DeviceDetailPanelProps) {
+  const { openUrlPrompt } = useUrlOpener();
   const [customName, setCustomName] = useState("");
   const [categoryChoice, setCategoryChoice] = useState<string>("__auto__");
   const [customCategoryText, setCustomCategoryText] = useState("");
@@ -283,12 +239,15 @@ export function DeviceDetailPanel({
                   <a
                     className="ip-link"
                     href={ipHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openUrlPrompt(ipHref, `HOST IP · ${device.ip}`);
+                    }}
                     title={
                       ipTitle
-                        ? `${ipTitle} · Open ${ipHref} in new tab`
-                        : `Open ${ipHref} in new tab`
+                        ? `${ipTitle} · Open ${ipHref}`
+                        : `Open ${ipHref}`
                     }
                   >
                     <span className={ipClass}>{device.ip}</span>
@@ -522,8 +481,11 @@ export function DeviceDetailPanel({
                                 <a
                                   key={`ws-${widx}`}
                                   href={safeUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    openUrlPrompt(safeUrl, `${ws.source} · ${ws.title}`);
+                                  }}
                                   className="btn btn-sm btn-link"
                                   title={`${ws.source}: ${ws.title}`}
                                 >
@@ -782,8 +744,11 @@ export function DeviceDetailPanel({
                           {safeUrl && (
                             <a
                               href={safeUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                openUrlPrompt(safeUrl, `${item.source} · ${item.title}`);
+                              }}
                               className="btn btn-sm btn-link"
                             >
                               [SOURCE ↗]
@@ -1154,8 +1119,11 @@ export function DeviceDetailPanel({
                         >
                           <a
                             href={presUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              openUrlPrompt(presUrl, `UPNP WEB · ${device.ip}`);
+                            }}
                             className="btn btn-sm btn-link"
                           >
                             [OPEN ↗]
@@ -1181,8 +1149,11 @@ export function DeviceDetailPanel({
                         >
                           <a
                             href={locUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              openUrlPrompt(locUrl, `UPNP XML · ${device.ip}`);
+                            }}
                             className="btn btn-sm btn-link"
                           >
                             [OPEN ↗]
@@ -1211,7 +1182,36 @@ export function DeviceDetailPanel({
                 <div key={p.port} className="port-detail-item">
                   <div className="port-detail-head">
                     <TuiTooltip {...explainPort(p)}>
-                      <div>
+                      <div
+                        className={httpUrl ? "port-chip-link" : undefined}
+                        role={httpUrl ? "button" : undefined}
+                        tabIndex={httpUrl ? 0 : undefined}
+                        onClick={
+                          httpUrl
+                            ? (e) => {
+                                e.stopPropagation();
+                                openUrlPrompt(
+                                  httpUrl,
+                                  `PORT ${p.port}/${p.protocol} (${p.service})`
+                                );
+                              }
+                            : undefined
+                        }
+                        onKeyDown={
+                          httpUrl
+                            ? (e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  openUrlPrompt(
+                                    httpUrl,
+                                    `PORT ${p.port}/${p.protocol} (${p.service})`
+                                  );
+                                }
+                              }
+                            : undefined
+                        }
+                      >
                         <span className="port-id">
                           {p.port}/{p.protocol}
                         </span>{" "}
@@ -1227,12 +1227,18 @@ export function DeviceDetailPanel({
                       {httpUrl && (
                         <TuiTooltip
                           title="LAUNCH WEB INTERFACE"
-                          body={`Open ${httpUrl} in a new browser tab.`}
+                          body={`Choose browser or copy ${httpUrl}.`}
                         >
                           <a
                             href={httpUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              openUrlPrompt(
+                                httpUrl,
+                                `PORT ${p.port}/${p.protocol} (${p.service})`
+                              );
+                            }}
                             className="btn btn-sm btn-link"
                           >
                             [OPEN ↗]
@@ -1338,8 +1344,14 @@ export function DeviceDetailPanel({
                         >
                           <a
                             href={mdnsUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              openUrlPrompt(
+                                mdnsUrl,
+                                `MDNS SERVICE · ${svc.instance_name || svc.service_type}`
+                              );
+                            }}
                             className="btn btn-sm btn-link"
                           >
                             [OPEN ↗]

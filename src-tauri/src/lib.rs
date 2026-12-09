@@ -1,3 +1,4 @@
+pub mod browser;
 pub mod dhcp_sniffer;
 pub mod investigator;
 pub mod models;
@@ -17,11 +18,12 @@ use chrono::Utc;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 
+use crate::browser::{detect_installed_browsers, open_url_in_browser as launch_browser_url};
 use crate::dhcp_sniffer::{start_dhcp_listener, DhcpMonitor};
 use crate::models::{
     DeepInvestigationRequest, DeepInvestigationResult, DeviceMetaUpdate, ImportInventoryResult,
-    InventoryInfo, NetworkInterface, ProcessTrafficSnapshot, ScanRequest, ScanResult,
-    StoredDeviceRecord, TrafficSnapshot, WifiScanSnapshot,
+    InstalledBrowser, InventoryInfo, NetworkInterface, ProcessTrafficSnapshot, ScanRequest,
+    ScanResult, StoredDeviceRecord, TrafficSnapshot, WifiScanSnapshot,
 };
 use crate::process_traffic::{
     start_process_traffic_monitor, ProcessTrafficGuard, ProcessTrafficMonitor, TrafficFilterMode,
@@ -313,6 +315,24 @@ fn set_window_theme(
     Ok(())
 }
 
+#[tauri::command]
+async fn list_installed_browsers() -> Result<Vec<InstalledBrowser>, String> {
+    tokio::task::spawn_blocking(detect_installed_browsers)
+        .await
+        .map_err(|e| format!("Failed to enumerate browsers: {e}"))
+}
+
+#[tauri::command]
+async fn open_url_in_browser(
+    url: String,
+    browser_id: String,
+    incognito: bool,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || launch_browser_url(&url, &browser_id, incognito))
+        .await
+        .map_err(|e| format!("Failed to launch browser task: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[allow(deprecated)]
 pub fn run() {
@@ -384,6 +404,8 @@ pub fn run() {
             cancel_deep_investigation,
             scan_wifi,
             set_window_theme,
+            list_installed_browsers,
+            open_url_in_browser,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HomeSOC Tauri application");
