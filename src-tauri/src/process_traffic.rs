@@ -551,12 +551,25 @@ fn find_matching_connection<'a>(
                             && c.remote_addr.as_deref() == Some(rip_str.as_str())
                     })
                 })
+                .or_else(|| {
+                    let mut udp_iter = connections.iter().filter(|c| c.protocol == "UDP");
+                    match (udp_iter.next(), udp_iter.next()) {
+                        (Some(only_udp), None) => Some(only_udp),
+                        _ => None,
+                    }
+                })
         }
         (Some(lp), None) => connections
             .iter()
             .find(|c| c.local_port == lp && c.state != "LISTEN")
             .or_else(|| connections.iter().find(|c| c.local_port == lp)),
-        (None, None) => None,
+        (None, None) => {
+            let mut non_listen = connections.iter().filter(|c| c.state != "LISTEN");
+            match (non_listen.next(), non_listen.next()) {
+                (Some(only), None) => Some(only),
+                _ => None,
+            }
+        }
     }
 }
 
@@ -753,16 +766,14 @@ impl ProcessTrafficMonitor {
                     entry.unk_tx = entry.unk_tx.saturating_add(d.tx);
                 }
             }
-            if d.local_port.is_some() || d.remote.is_some() {
-                let sock_entry = guard
-                    .pending_socket_bytes
-                    .entry(d.pid)
-                    .or_default()
-                    .entry((d.local_port, d.remote))
-                    .or_insert((0, 0));
-                sock_entry.0 = sock_entry.0.saturating_add(d.rx);
-                sock_entry.1 = sock_entry.1.saturating_add(d.tx);
-            }
+            let sock_entry = guard
+                .pending_socket_bytes
+                .entry(d.pid)
+                .or_default()
+                .entry((d.local_port, d.remote))
+                .or_insert((0, 0));
+            sock_entry.0 = sock_entry.0.saturating_add(d.rx);
+            sock_entry.1 = sock_entry.1.saturating_add(d.tx);
         }
     }
 
