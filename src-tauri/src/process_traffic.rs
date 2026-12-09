@@ -100,6 +100,8 @@ pub struct AfdTrafficDelta {
     pub rx: u64,
     pub tx: u64,
     pub locality: TrafficLocality,
+    pub local_port: Option<u16>,
+    pub remote: Option<(IpAddr, u16)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +115,7 @@ pub struct AfdParsedEvent {
     pub is_buffered: bool,
     pub is_bind: bool,
     pub remote_ip: Option<IpAddr>,
+    pub remote_port: Option<u16>,
     pub accept_endpoint: Option<u64>,
 }
 
@@ -201,20 +204,28 @@ pub fn sanitize_resolved_hostname(ip: IpAddr, raw: &str) -> Option<String> {
     Some(cleaned.to_string())
 }
 
-pub fn parse_sockaddr_ip(buf: &[u8]) -> Option<IpAddr> {
+pub fn parse_sockaddr_ip_port(buf: &[u8]) -> Option<(IpAddr, u16)> {
     if buf.len() < 8 {
         return None;
     }
     let family = u16::from_le_bytes([buf[0], buf[1]]);
+    let port = u16::from_be_bytes([buf[2], buf[3]]);
     if family == AF_INET {
-        Some(IpAddr::V4(Ipv4Addr::new(buf[4], buf[5], buf[6], buf[7])))
+        Some((
+            IpAddr::V4(Ipv4Addr::new(buf[4], buf[5], buf[6], buf[7])),
+            port,
+        ))
     } else if family == AF_INET6 && buf.len() >= 24 {
         let mut bytes = [0u8; 16];
         bytes.copy_from_slice(&buf[8..24]);
-        Some(IpAddr::V6(Ipv6Addr::from(bytes)))
+        Some((IpAddr::V6(Ipv6Addr::from(bytes)), port))
     } else {
         None
     }
+}
+
+pub fn parse_sockaddr_ip(buf: &[u8]) -> Option<IpAddr> {
+    parse_sockaddr_ip_port(buf).map(|(ip, _)| ip)
 }
 
 pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<AfdParsedEvent> {
@@ -235,13 +246,17 @@ pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<
 
     if direction == AfdDirection::ContextOnly {
         let mut remote_ip = None;
+        let mut remote_port = None;
         let mut accept_endpoint = None;
         let is_bind = event_id == 1030;
         if matches!(event_id, 1018 | 1021 | 1024 | 1027 | 1030) && user_data.len() >= 48 {
             let addr_len = u32::from_le_bytes(user_data[40..44].try_into().ok()?) as usize;
             let addr_end = 44usize.saturating_add(addr_len).min(user_data.len());
             if addr_end >= 52 {
-                remote_ip = parse_sockaddr_ip(&user_data[44..addr_end]);
+                if let Some((ip, port)) = parse_sockaddr_ip_port(&user_data[44..addr_end]) {
+                    remote_ip = Some(ip);
+                    remote_port = Some(port);
+                }
             }
             if matches!(event_id, 1024 | 1027) && addr_end + 8 <= user_data.len() {
                 let ep = u64::from_le_bytes(
@@ -262,6 +277,7 @@ pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<
             is_buffered: false,
             is_bind,
             remote_ip,
+            remote_port,
             accept_endpoint,
         });
     }
@@ -274,11 +290,15 @@ pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<
     let status = u32::from_le_bytes(user_data[40..44].try_into().ok()?);
 
     let mut remote_ip = None;
+    let mut remote_port = None;
     if matches!(event_id, 1007 | 1009 | 1013 | 1015) && user_data.len() >= 52 {
         let addr_len = u32::from_le_bytes(user_data[44..48].try_into().ok()?) as usize;
         let addr_end = 48usize.saturating_add(addr_len).min(user_data.len());
         if addr_end >= 56 {
-            remote_ip = parse_sockaddr_ip(&user_data[48..addr_end]);
+            if let Some((ip, port)) = parse_sockaddr_ip_port(&user_data[48..addr_end]) {
+                remote_ip = Some(ip);
+                remote_port = Some(port);
+            }
         }
     }
 
@@ -292,6 +312,7 @@ pub fn parse_afd_event(event_id: u16, keyword: u64, user_data: &[u8]) -> Option<
         is_buffered: (keyword & AFD_KW_BUFFERED) != 0,
         is_bind: false,
         remote_ip,
+        remote_port,
         accept_endpoint: None,
     })
 }
@@ -301,6 +322,8 @@ pub struct EtwEndpointTracker {
     eprocess_to_pid: HashMap<u64, u32>,
     endpoint_to_pid: HashMap<u64, u32>,
     endpoint_locality: HashMap<u64, TrafficLocality>,
+    endpoint_local: HashMap<u64, (IpAddr, u16)>,
+    endpoint_remote: HashMap<u64, (IpAddr, u16)>,
 }
 
 impl EtwEndpointTracker {
@@ -336,8 +359,29 @@ impl EtwEndpointTracker {
         if ev.direction == AfdDirection::ContextOnly {
             let target_ep = ev.accept_endpoint.unwrap_or(ev.endpoint);
             if target_ep != 0 {
+                if let Some(acc_ep) = ev.accept_endpoint {
+                    if let Some(&listen_local) = self.endpoint_local.get(&ev.endpoint) {
+                        if self.endpoint_local.len() >= MAX_ENDPOINT_MAP_LEN {
+                            self.endpoint_local.clear();
+                        }
+                        self.endpoint_local.insert(acc_ep, listen_local);
+                    }
+                }
                 if let Some(ip) = ev.remote_ip {
                     let norm_ip = normalize_ip(ip);
+                    if let Some(port) = ev.remote_port {
+                        if ev.is_bind {
+                            if self.endpoint_local.len() >= MAX_ENDPOINT_MAP_LEN {
+                                self.endpoint_local.clear();
+                            }
+                            self.endpoint_local.insert(target_ep, (norm_ip, port));
+                        } else {
+                            if self.endpoint_remote.len() >= MAX_ENDPOINT_MAP_LEN {
+                                self.endpoint_remote.clear();
+                            }
+                            self.endpoint_remote.insert(target_ep, (norm_ip, port));
+                        }
+                    }
                     if !ev.is_bind || norm_ip.is_loopback() {
                         if self.endpoint_locality.len() >= MAX_ENDPOINT_MAP_LEN {
                             self.endpoint_locality.clear();
@@ -376,6 +420,16 @@ impl EtwEndpointTracker {
             TrafficLocality::Unknown
         };
 
+        let local_port = self
+            .endpoint_local
+            .get(&ev.endpoint)
+            .map(|&(_, port)| port)
+            .filter(|&p| p != 0);
+        let remote = match (ev.remote_ip, ev.remote_port) {
+            (Some(ip), Some(port)) => Some((normalize_ip(ip), port)),
+            _ => self.endpoint_remote.get(&ev.endpoint).copied(),
+        };
+
         let bytes = ev.length as u64;
         match ev.direction {
             AfdDirection::Rx => Some(AfdTrafficDelta {
@@ -383,12 +437,16 @@ impl EtwEndpointTracker {
                 rx: bytes,
                 tx: 0,
                 locality,
+                local_port,
+                remote,
             }),
             AfdDirection::Tx => Some(AfdTrafficDelta {
                 pid: resolved_pid,
                 rx: 0,
                 tx: bytes,
                 locality,
+                local_port,
+                remote,
             }),
             AfdDirection::ContextOnly => None,
         }
@@ -431,6 +489,76 @@ struct ProcessStoredSample {
     ext_tx_bytes: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct SocketKey {
+    protocol: String,
+    local_port: u16,
+    remote_addr: Option<String>,
+    remote_port: Option<u16>,
+}
+
+impl SocketKey {
+    fn from_conn(conn: &ProcessConnection) -> Self {
+        Self {
+            protocol: conn.protocol.clone(),
+            local_port: conn.local_port,
+            remote_addr: conn.remote_addr.clone(),
+            remote_port: conn.remote_port,
+        }
+    }
+}
+
+fn find_matching_connection<'a>(
+    connections: &'a [ProcessConnection],
+    local_port: Option<u16>,
+    remote: Option<(IpAddr, u16)>,
+) -> Option<&'a ProcessConnection> {
+    match (local_port, remote) {
+        (Some(lp), Some((rip, rport))) => {
+            let rip_str = rip.to_string();
+            connections
+                .iter()
+                .find(|c| {
+                    c.local_port == lp
+                        && c.remote_port == Some(rport)
+                        && c.remote_addr.as_deref() == Some(rip_str.as_str())
+                })
+                .or_else(|| {
+                    connections
+                        .iter()
+                        .find(|c| c.protocol == "UDP" && c.local_port == lp)
+                })
+                .or_else(|| {
+                    connections.iter().find(|c| {
+                        c.remote_port == Some(rport)
+                            && c.remote_addr.as_deref() == Some(rip_str.as_str())
+                    })
+                })
+        }
+        (None, Some((rip, rport))) => {
+            let rip_str = rip.to_string();
+            connections
+                .iter()
+                .find(|c| {
+                    c.state != "LISTEN"
+                        && c.remote_port == Some(rport)
+                        && c.remote_addr.as_deref() == Some(rip_str.as_str())
+                })
+                .or_else(|| {
+                    connections.iter().find(|c| {
+                        c.remote_port == Some(rport)
+                            && c.remote_addr.as_deref() == Some(rip_str.as_str())
+                    })
+                })
+        }
+        (Some(lp), None) => connections
+            .iter()
+            .find(|c| c.local_port == lp && c.state != "LISTEN")
+            .or_else(|| connections.iter().find(|c| c.local_port == lp)),
+        (None, None) => None,
+    }
+}
+
 #[derive(Debug, Clone)]
 struct ProcessRecordState {
     pid: u32,
@@ -440,6 +568,7 @@ struct ProcessRecordState {
     alive: bool,
     last_seen_ms: i64,
     connections: Vec<ProcessConnection>,
+    socket_totals: HashMap<SocketKey, (u64, u64)>,
     history: VecDeque<ProcessStoredSample>,
 }
 
@@ -449,6 +578,8 @@ struct DnsCacheEntry {
     resolved_at: Instant,
 }
 
+type PendingSocketMap = HashMap<u32, HashMap<(Option<u16>, Option<(IpAddr, u16)>), (u64, u64)>>;
+
 struct MonitorInner {
     started_at: Instant,
     etw_active: bool,
@@ -457,6 +588,7 @@ struct MonitorInner {
     local_ips: HashSet<IpAddr>,
     tracker: EtwEndpointTracker,
     pending_bytes: HashMap<u32, PendingTraffic>,
+    pending_socket_bytes: PendingSocketMap,
     processes: HashMap<u32, ProcessRecordState>,
     dns_cache: HashMap<IpAddr, DnsCacheEntry>,
     dns_in_flight: HashSet<IpAddr>,
@@ -482,6 +614,7 @@ impl ProcessTrafficMonitor {
                 local_ips,
                 tracker: EtwEndpointTracker::default(),
                 pending_bytes: HashMap::new(),
+                pending_socket_bytes: HashMap::new(),
                 processes: HashMap::new(),
                 dns_cache: HashMap::new(),
                 dns_in_flight: HashSet::new(),
@@ -619,6 +752,16 @@ impl ProcessTrafficMonitor {
                     entry.unk_tx = entry.unk_tx.saturating_add(d.tx);
                 }
             }
+            if d.local_port.is_some() || d.remote.is_some() {
+                let sock_entry = guard
+                    .pending_socket_bytes
+                    .entry(d.pid)
+                    .or_default()
+                    .entry((d.local_port, d.remote))
+                    .or_insert((0, 0));
+                sock_entry.0 = sock_entry.0.saturating_add(d.rx);
+                sock_entry.1 = sock_entry.1.saturating_add(d.tx);
+            }
         }
     }
 
@@ -640,6 +783,7 @@ impl ProcessTrafficMonitor {
             return;
         };
 
+        let mut pending_sockets = std::mem::take(&mut guard.pending_socket_bytes);
         let cutoff_1h = now_ms - MAX_HISTORY_SECS * 1000;
 
         for (pid, proc_name) in live_procs {
@@ -657,6 +801,7 @@ impl ProcessTrafficMonitor {
                         alive: true,
                         last_seen_ms: now_ms,
                         connections: Vec::new(),
+                        socket_totals: HashMap::new(),
                         history: VecDeque::new(),
                     });
                 if rec.name != *proc_name {
@@ -676,6 +821,28 @@ impl ProcessTrafficMonitor {
                 rec.exe_queried = true;
             }
             rec.connections = live_sockets.remove(&rec.pid).unwrap_or_default();
+            if let Some(pid_pending) = pending_sockets.remove(&rec.pid) {
+                for ((lp, remote), (rx, tx)) in pid_pending {
+                    if let Some(matched) = find_matching_connection(&rec.connections, lp, remote) {
+                        let key = SocketKey::from_conn(matched);
+                        let tot = rec.socket_totals.entry(key).or_insert((0, 0));
+                        tot.0 = tot.0.saturating_add(rx);
+                        tot.1 = tot.1.saturating_add(tx);
+                    }
+                }
+            }
+            let live_keys: HashSet<SocketKey> = rec
+                .connections
+                .iter()
+                .map(SocketKey::from_conn)
+                .collect();
+            rec.socket_totals.retain(|k, _| live_keys.contains(k));
+            for conn in &mut rec.connections {
+                if let Some(&(rx, tx)) = rec.socket_totals.get(&SocketKey::from_conn(conn)) {
+                    conn.rx_bytes = rx;
+                    conn.tx_bytes = tx;
+                }
+            }
         }
 
         // Attribute any pending traffic for short-lived processes that already exited before the tick
@@ -700,6 +867,7 @@ impl ProcessTrafficMonitor {
                         alive,
                         last_seen_ms: now_ms,
                         connections: Vec::new(),
+                        socket_totals: HashMap::new(),
                         history: VecDeque::new(),
                     },
                 );
@@ -1419,6 +1587,8 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
                         remote_port: if has_remote { Some(remote_port) } else { None },
                         remote_hostname: None,
                         state,
+                        rx_bytes: 0,
+                        tx_bytes: 0,
                     });
                 }
             }
@@ -1451,6 +1621,8 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
                         remote_port: if has_remote { Some(remote_port) } else { None },
                         remote_hostname: None,
                         state,
+                        rx_bytes: 0,
+                        tx_bytes: 0,
                     });
                 }
             }
@@ -1472,6 +1644,8 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
                         remote_port: None,
                         remote_hostname: None,
                         state: "BOUND".to_string(),
+                        rx_bytes: 0,
+                        tx_bytes: 0,
                     });
                 }
             }
@@ -1493,6 +1667,8 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
                         remote_port: None,
                         remote_hostname: None,
                         state: "BOUND".to_string(),
+                        rx_bytes: 0,
+                        tx_bytes: 0,
                     });
                 }
             }
@@ -1678,6 +1854,8 @@ mod tests {
                 rx: 0,
                 tx: 1200,
                 locality: TrafficLocality::Unknown,
+                local_port: None,
+                remote: None,
             })
         );
 
@@ -1703,6 +1881,8 @@ mod tests {
                 rx: 4096,
                 tx: 0,
                 locality: TrafficLocality::Unknown,
+                local_port: None,
+                remote: None,
             })
         );
     }
@@ -1783,6 +1963,8 @@ mod tests {
                     remote_port: Some(443),
                     remote_hostname: None,
                     state: "ESTABLISHED".to_string(),
+                    rx_bytes: 0,
+                    tx_bytes: 0,
                 },
                 ProcessConnection {
                     protocol: "TCP".to_string(),
@@ -1792,6 +1974,8 @@ mod tests {
                     remote_port: Some(445),
                     remote_hostname: None,
                     state: "ESTABLISHED".to_string(),
+                    rx_bytes: 0,
+                    tx_bytes: 0,
                 },
                 ProcessConnection {
                     protocol: "TCP".to_string(),
@@ -1801,6 +1985,8 @@ mod tests {
                     remote_port: Some(1421),
                     remote_hostname: None,
                     state: "ESTABLISHED".to_string(),
+                    rx_bytes: 0,
+                    tx_bytes: 0,
                 },
             ],
         );
@@ -1814,6 +2000,8 @@ mod tests {
                 remote_port: None,
                 remote_hostname: None,
                 state: "LISTEN".to_string(),
+                rx_bytes: 0,
+                tx_bytes: 0,
             }],
         );
 
@@ -1895,6 +2083,8 @@ mod tests {
                         remote_port: None,
                         remote_hostname: None,
                         state: "LISTEN".to_string(),
+                        rx_bytes: 0,
+                        tx_bytes: 0,
                     }],
                 );
             }
@@ -1978,6 +2168,8 @@ mod tests {
                 remote_port: Some(443),
                 remote_hostname: None,
                 state: "ESTABLISHED".to_string(),
+                rx_bytes: 0,
+                tx_bytes: 0,
             }],
         );
         monitor.record_tick(now_ms, HashMap::new(), &procs, sockets);
@@ -2051,6 +2243,8 @@ mod tests {
                     remote_port: None,
                     remote_hostname: None,
                     state: "LISTEN".to_string(),
+                    rx_bytes: 0,
+                    tx_bytes: 0,
                 },
                 ProcessConnection {
                     protocol: "TCP".to_string(),
@@ -2060,6 +2254,8 @@ mod tests {
                     remote_port: Some(54321),
                     remote_hostname: None,
                     state: "ESTABLISHED".to_string(),
+                    rx_bytes: 0,
+                    tx_bytes: 0,
                 },
                 ProcessConnection {
                     protocol: "TCP".to_string(),
@@ -2069,6 +2265,8 @@ mod tests {
                     remote_port: Some(54322),
                     remote_hostname: None,
                     state: "ESTABLISHED".to_string(),
+                    rx_bytes: 0,
+                    tx_bytes: 0,
                 },
                 ProcessConnection {
                     protocol: "TCP".to_string(),
@@ -2078,6 +2276,8 @@ mod tests {
                     remote_port: Some(54323),
                     remote_hostname: None,
                     state: "ESTABLISHED".to_string(),
+                    rx_bytes: 0,
+                    tx_bytes: 0,
                 },
             ],
         );
@@ -2153,5 +2353,93 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn accumulates_per_socket_traffic_across_ticks() {
+        let local_ips = HashSet::from([
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 240)),
+        ]);
+        let monitor = ProcessTrafficMonitor::with_local_ips(local_ips);
+        let pid = 777;
+        let eproc = 0x7777;
+        let ep_a = 0xAA01;
+        let ep_b = 0xAA02;
+
+        let bind_a = build_afd_connect_with_addr(
+            eproc,
+            ep_a,
+            &build_sockaddr_v4([192, 168, 1, 240], 52001),
+        );
+        let conn_a = build_afd_connect_with_addr(
+            eproc,
+            ep_a,
+            &build_sockaddr_v4([8, 8, 8, 8], 443),
+        );
+        let conn_b = build_afd_connect_with_addr(
+            eproc,
+            ep_b,
+            &build_sockaddr_v4([1, 1, 1, 1], 443),
+        );
+        monitor.handle_etw_event(1030, 0, pid, &bind_a);
+        monitor.handle_etw_event(1018, 0, pid, &conn_a);
+        monitor.handle_etw_event(1018, 0, pid, &conn_b);
+
+        let rx_a = build_afd_user_data(1, 1, eproc, ep_a, 1500, 0);
+        let tx_a = build_afd_user_data(1, 2, eproc, ep_a, 500, 0);
+        let rx_b = build_afd_user_data(1, 3, eproc, ep_b, 900, 0);
+        monitor.handle_etw_event(1004, 0, pid, &rx_a);
+        monitor.handle_etw_event(1003, 0, pid, &tx_a);
+        monitor.handle_etw_event(1004, 0, pid, &rx_b);
+
+        let mut live_procs = HashMap::new();
+        live_procs.insert(pid, "browser.exe".to_string());
+        let make_sockets = || {
+            let mut m = HashMap::new();
+            m.insert(
+                pid,
+                vec![
+                    ProcessConnection {
+                        protocol: "TCP".to_string(),
+                        local_addr: "192.168.1.240".to_string(),
+                        local_port: 52001,
+                        remote_addr: Some("8.8.8.8".to_string()),
+                        remote_port: Some(443),
+                        remote_hostname: None,
+                        state: "ESTABLISHED".to_string(),
+                        rx_bytes: 0,
+                        tx_bytes: 0,
+                    },
+                    ProcessConnection {
+                        protocol: "TCP".to_string(),
+                        local_addr: "192.168.1.240".to_string(),
+                        local_port: 52002,
+                        remote_addr: Some("1.1.1.1".to_string()),
+                        remote_port: Some(443),
+                        remote_hostname: None,
+                        state: "ESTABLISHED".to_string(),
+                        rx_bytes: 0,
+                        tx_bytes: 0,
+                    },
+                ],
+            );
+            m
+        };
+
+        let pending1 = monitor.drain_pending_bytes();
+        monitor.record_tick(1_700_000_000_000, pending1, &live_procs, make_sockets());
+
+        monitor.handle_etw_event(1004, 0, pid, &rx_a);
+        let pending2 = monitor.drain_pending_bytes();
+        monitor.record_tick(1_700_000_001_000, pending2, &live_procs, make_sockets());
+
+        let snap = monitor.snapshot_at(1_700_000_001_000, 300, TrafficFilterMode::None);
+        assert_eq!(snap.processes.len(), 1);
+        let conns = &snap.processes[0].connections;
+        assert_eq!(conns[0].rx_bytes, 3000);
+        assert_eq!(conns[0].tx_bytes, 500);
+        assert_eq!(conns[1].rx_bytes, 900);
+        assert_eq!(conns[1].tx_bytes, 0);
     }
 }

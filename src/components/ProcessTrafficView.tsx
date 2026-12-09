@@ -1204,6 +1204,7 @@ export function ProcessTrafficView({
                           <th>STATE</th>
                           <th>LOCAL</th>
                           <th>REMOTE</th>
+                          <th className="text-right">TRAFFIC</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1255,6 +1256,20 @@ export function ProcessTrafficView({
                                   >
                                     {conn.remote_hostname}
                                   </div>
+                                )}
+                              </td>
+                              <td className="text-right proc-col-nowrap">
+                                {(conn.rx_bytes ?? 0) > 0 || (conn.tx_bytes ?? 0) > 0 ? (
+                                  <div>
+                                    <div className="traffic-in">
+                                      ▼{formatBytes(conn.rx_bytes ?? 0)}
+                                    </div>
+                                    <div className="traffic-out">
+                                      ▲{formatBytes(conn.tx_bytes ?? 0)}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="muted">—</span>
                                 )}
                               </td>
                             </tr>

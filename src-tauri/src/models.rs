@@ -256,6 +256,10 @@ pub struct ProcessConnection {
     #[serde(default)]
     pub remote_hostname: Option<String>,
     pub state: String,
+    #[serde(default)]
+    pub rx_bytes: u64,
+    #[serde(default)]
+    pub tx_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

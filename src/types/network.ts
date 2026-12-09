@@ -241,6 +241,8 @@ export interface ProcessConnection {
   remote_port: number | null;
   remote_hostname?: string | null;
   state: string;
+  rx_bytes?: number;
+  tx_bytes?: number;
 }
 
 export interface ProcessTrafficSample {
