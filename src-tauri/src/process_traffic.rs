@@ -477,6 +477,71 @@ impl PendingTraffic {
             || self.unk_rx > 0
             || self.unk_tx > 0
     }
+
+    fn add_delta(&mut self, locality: TrafficLocality, rx: u64, tx: u64) {
+        match locality {
+            TrafficLocality::External => {
+                self.ext_rx = self.ext_rx.saturating_add(rx);
+                self.ext_tx = self.ext_tx.saturating_add(tx);
+            }
+            TrafficLocality::Intranet => {
+                self.lan_rx = self.lan_rx.saturating_add(rx);
+                self.lan_tx = self.lan_tx.saturating_add(tx);
+            }
+            TrafficLocality::Local => {
+                self.local_rx = self.local_rx.saturating_add(rx);
+                self.local_tx = self.local_tx.saturating_add(tx);
+            }
+            TrafficLocality::Unknown => {
+                self.unk_rx = self.unk_rx.saturating_add(rx);
+                self.unk_tx = self.unk_tx.saturating_add(tx);
+            }
+        }
+    }
+
+    fn merge(&mut self, other: PendingTraffic) {
+        self.ext_rx = self.ext_rx.saturating_add(other.ext_rx);
+        self.ext_tx = self.ext_tx.saturating_add(other.ext_tx);
+        self.lan_rx = self.lan_rx.saturating_add(other.lan_rx);
+        self.lan_tx = self.lan_tx.saturating_add(other.lan_tx);
+        self.local_rx = self.local_rx.saturating_add(other.local_rx);
+        self.local_tx = self.local_tx.saturating_add(other.local_tx);
+        self.unk_rx = self.unk_rx.saturating_add(other.unk_rx);
+        self.unk_tx = self.unk_tx.saturating_add(other.unk_tx);
+    }
+
+    fn pick(&self, mode: TrafficFilterMode, include_unk_in_intranet: bool) -> (u64, u64) {
+        match mode {
+            TrafficFilterMode::None => (
+                self.ext_rx
+                    .saturating_add(self.lan_rx)
+                    .saturating_add(self.local_rx)
+                    .saturating_add(self.unk_rx),
+                self.ext_tx
+                    .saturating_add(self.lan_tx)
+                    .saturating_add(self.local_tx)
+                    .saturating_add(self.unk_tx),
+            ),
+            TrafficFilterMode::Localhost => (
+                self.ext_rx
+                    .saturating_add(self.lan_rx)
+                    .saturating_add(self.unk_rx),
+                self.ext_tx
+                    .saturating_add(self.lan_tx)
+                    .saturating_add(self.unk_tx),
+            ),
+            TrafficFilterMode::Intranet => {
+                if include_unk_in_intranet {
+                    (
+                        self.ext_rx.saturating_add(self.unk_rx),
+                        self.ext_tx.saturating_add(self.unk_tx),
+                    )
+                } else {
+                    (self.ext_rx, self.ext_tx)
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -582,7 +647,7 @@ struct ProcessRecordState {
     alive: bool,
     last_seen_ms: i64,
     connections: Vec<ProcessConnection>,
-    socket_totals: HashMap<SocketKey, (u64, u64)>,
+    socket_totals: HashMap<SocketKey, PendingTraffic>,
     history: VecDeque<ProcessStoredSample>,
 }
 
@@ -592,7 +657,7 @@ struct DnsCacheEntry {
     resolved_at: Instant,
 }
 
-type PendingSocketMap = HashMap<u32, HashMap<(Option<u16>, Option<(IpAddr, u16)>), (u64, u64)>>;
+type PendingSocketMap = HashMap<u32, HashMap<(Option<u16>, Option<(IpAddr, u16)>), PendingTraffic>>;
 
 struct MonitorInner {
     started_at: Instant,
@@ -748,32 +813,14 @@ impl ProcessTrafficMonitor {
         };
         if let Some(d) = delta {
             let entry = guard.pending_bytes.entry(d.pid).or_default();
-            match d.locality {
-                TrafficLocality::External => {
-                    entry.ext_rx = entry.ext_rx.saturating_add(d.rx);
-                    entry.ext_tx = entry.ext_tx.saturating_add(d.tx);
-                }
-                TrafficLocality::Intranet => {
-                    entry.lan_rx = entry.lan_rx.saturating_add(d.rx);
-                    entry.lan_tx = entry.lan_tx.saturating_add(d.tx);
-                }
-                TrafficLocality::Local => {
-                    entry.local_rx = entry.local_rx.saturating_add(d.rx);
-                    entry.local_tx = entry.local_tx.saturating_add(d.tx);
-                }
-                TrafficLocality::Unknown => {
-                    entry.unk_rx = entry.unk_rx.saturating_add(d.rx);
-                    entry.unk_tx = entry.unk_tx.saturating_add(d.tx);
-                }
-            }
+            entry.add_delta(d.locality, d.rx, d.tx);
             let sock_entry = guard
                 .pending_socket_bytes
                 .entry(d.pid)
                 .or_default()
                 .entry((d.local_port, d.remote))
-                .or_insert((0, 0));
-            sock_entry.0 = sock_entry.0.saturating_add(d.rx);
-            sock_entry.1 = sock_entry.1.saturating_add(d.tx);
+                .or_default();
+            sock_entry.add_delta(d.locality, d.rx, d.tx);
         }
     }
 
@@ -840,14 +887,12 @@ impl ProcessTrafficMonitor {
             }
 
             if let Some(pid_pending) = pending_sockets.remove(&rec.pid) {
-                for ((lp, remote), (rx, tx)) in pid_pending {
+                for ((lp, remote), delta_traffic) in pid_pending {
                     if let Some(matched) = find_matching_connection(&current, lp, remote)
                         .or_else(|| find_matching_connection(&prev_connections, lp, remote))
                     {
                         let key = SocketKey::from_conn(matched);
-                        let tot = rec.socket_totals.entry(key).or_insert((0, 0));
-                        tot.0 = tot.0.saturating_add(rx);
-                        tot.1 = tot.1.saturating_add(tx);
+                        rec.socket_totals.entry(key).or_default().merge(delta_traffic);
                     }
                 }
             }
@@ -870,7 +915,8 @@ impl ProcessTrafficMonitor {
                 merged.iter().map(SocketKey::from_conn).collect();
             rec.socket_totals.retain(|k, _| retained_keys.contains(k));
             for conn in &mut merged {
-                if let Some(&(rx, tx)) = rec.socket_totals.get(&SocketKey::from_conn(conn)) {
+                if let Some(tot) = rec.socket_totals.get(&SocketKey::from_conn(conn)) {
+                    let (rx, tx) = tot.pick(TrafficFilterMode::None, true);
                     conn.rx_bytes = rx;
                     conn.tx_bytes = tx;
                 }
@@ -1060,6 +1106,21 @@ impl ProcessTrafficMonitor {
                 .collect();
 
             for conn in &mut filtered_conns {
+                if let Some(tot) = rec.socket_totals.get(&SocketKey::from_conn(conn)) {
+                    let is_confirmed_external = conn
+                        .remote_addr
+                        .as_deref()
+                        .and_then(parse_ip_str)
+                        .is_some_and(|ip| {
+                            matches!(
+                                classify_ip_locality(ip, &guard.local_ips),
+                                TrafficLocality::External
+                            )
+                        });
+                    let (rx, tx) = tot.pick(filter_mode, is_confirmed_external);
+                    conn.rx_bytes = rx;
+                    conn.tx_bytes = tx;
+                }
                 if let Some(ref raddr) = conn.remote_addr {
                     if let Ok(parsed) = raddr.parse::<IpAddr>() {
                         let ip = normalize_ip(parsed);
@@ -1281,7 +1342,13 @@ fn process_connections_all_intranet(
             .into_iter()
             .all(|c| is_connection_intranet(c, local_ips));
     }
-    conns.iter().all(|c| is_connection_intranet(c, local_ips))
+    // Wildcard LISTEN-only sockets (e.g. [::]:28198, 0.0.0.0:28198) have no confirmed
+    // external peer; don't dump unknown-locality bytes into external traffic under NO_LAN.
+    conns.iter().all(|c| {
+        is_connection_intranet(c, local_ips)
+            || (c.state == "LISTEN"
+                && parse_ip_str(&c.local_addr).is_some_and(|ip| ip.is_unspecified()))
+    })
 }
 
 fn build_sparkline_buckets(
@@ -2578,5 +2645,126 @@ mod tests {
         monitor.record_tick(t3, HashMap::new(), &live_procs, HashMap::new());
         let snap3 = monitor.snapshot_at(t3, 300, TrafficFilterMode::None);
         assert!(snap3.processes.is_empty() || snap3.processes[0].connections.is_empty());
+    }
+
+    #[test]
+    fn wildcard_listener_excludes_lan_and_unknown_traffic_under_no_lan() {
+        let local_ips = HashSet::from([
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 240)),
+        ]);
+        let monitor = ProcessTrafficMonitor::with_local_ips(local_ips);
+        let pid = 999;
+        let eproc = 0x9999;
+        let ep_v4 = 0xBB01;
+        let ep_unk = 0xBB02;
+
+        // Bind wildcard 0.0.0.0:28198 and receive LAN bytes (192.168.1.50) + unknown-locality bytes
+        let bind_v4 = build_afd_connect_with_addr(
+            eproc,
+            ep_v4,
+            &build_sockaddr_v4([0, 0, 0, 0], 28198),
+        );
+        let lan_conn = build_afd_connect_with_addr(
+            eproc,
+            ep_v4,
+            &build_sockaddr_v4([192, 168, 1, 50], 55555),
+        );
+        monitor.handle_etw_event(1030, 0, pid, &bind_v4);
+        monitor.handle_etw_event(1018, 0, pid, &lan_conn);
+        monitor.handle_etw_event(1004, 0, pid, &build_afd_user_data(1, 1, eproc, ep_v4, 2048, 0));
+
+        // Unknown-locality bytes on a pre-existing endpoint
+        monitor.handle_etw_event(1003, 0, pid, &build_afd_user_data(0, 2, eproc, ep_unk, 0, 0));
+        monitor.handle_etw_event(1004, 0, pid, &build_afd_user_data(1, 3, eproc, ep_unk, 4096, 0));
+
+        let mut live_procs = HashMap::new();
+        live_procs.insert(pid, "streamdeck.exe".to_string());
+        let mut sockets = HashMap::new();
+        sockets.insert(
+            pid,
+            vec![
+                ProcessConnection {
+                    protocol: "UDP".to_string(),
+                    local_addr: "0.0.0.0".to_string(),
+                    local_port: 28198,
+                    remote_addr: None,
+                    remote_port: None,
+                    remote_hostname: None,
+                    state: "BOUND".to_string(),
+                    rx_bytes: 0,
+                    tx_bytes: 0,
+                    active: true,
+                    last_seen_ms: None,
+                },
+                ProcessConnection {
+                    protocol: "TCP".to_string(),
+                    local_addr: "0.0.0.0".to_string(),
+                    local_port: 28198,
+                    remote_addr: None,
+                    remote_port: None,
+                    remote_hostname: None,
+                    state: "LISTEN".to_string(),
+                    rx_bytes: 0,
+                    tx_bytes: 0,
+                    active: true,
+                    last_seen_ms: None,
+                },
+                ProcessConnection {
+                    protocol: "TCP".to_string(),
+                    local_addr: "::".to_string(),
+                    local_port: 28198,
+                    remote_addr: None,
+                    remote_port: None,
+                    remote_hostname: None,
+                    state: "LISTEN".to_string(),
+                    rx_bytes: 0,
+                    tx_bytes: 0,
+                    active: true,
+                    last_seen_ms: None,
+                },
+            ],
+        );
+
+        let now_ms = 1_700_000_000_000i64;
+        let pending = monitor.drain_pending_bytes();
+        monitor.record_tick(now_ms, pending, &live_procs, sockets);
+
+        // ALL_IP sees both LAN (2048) and unknown (4096) traffic attributed to the sole non-LISTEN socket
+        let snap_all = monitor.snapshot_at(now_ms, 300, TrafficFilterMode::None);
+        assert_eq!(snap_all.processes[0].total_5m_bytes, 6144);
+        assert_eq!(snap_all.processes[0].connections[0].rx_bytes, 6144);
+
+        // NO_LAN must exclude the LAN bytes on the wildcard socket
+        let snap_no_lan = monitor.snapshot_at(now_ms, 300, TrafficFilterMode::Intranet);
+        assert_eq!(snap_no_lan.processes[0].connections[0].rx_bytes, 0);
+        // And when only LISTEN-only wildcard sockets exist, unknown-locality bytes are excluded too
+        let mut listen_only = HashMap::new();
+        listen_only.insert(
+            pid,
+            vec![ProcessConnection {
+                protocol: "TCP".to_string(),
+                local_addr: "::".to_string(),
+                local_port: 28198,
+                remote_addr: None,
+                remote_port: None,
+                remote_hostname: None,
+                state: "LISTEN".to_string(),
+                rx_bytes: 0,
+                tx_bytes: 0,
+                active: true,
+                last_seen_ms: None,
+            }],
+        );
+        let mon2 = ProcessTrafficMonitor::with_local_ips(HashSet::from([
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 240)),
+        ]));
+        mon2.handle_etw_event(1003, 0, pid, &build_afd_user_data(0, 1, eproc, ep_unk, 0, 0));
+        mon2.handle_etw_event(1004, 0, pid, &build_afd_user_data(1, 2, eproc, ep_unk, 4096, 0));
+        let p2 = mon2.drain_pending_bytes();
+        mon2.record_tick(now_ms, p2, &live_procs, listen_only);
+        let snap2_no_lan = mon2.snapshot_at(now_ms, 300, TrafficFilterMode::Intranet);
+        assert_eq!(snap2_no_lan.processes[0].total_5m_bytes, 0);
     }
 }
