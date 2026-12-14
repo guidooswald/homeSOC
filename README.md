@@ -1,0 +1,196 @@
+<div align="center">
+
+<img src="public/homesoc-icon.svg" alt="HomeSOC Logo" width="84" height="84" />
+
+# HomeSOC
+
+**Home Network Security Operations Center for Windows 11**
+
+A fast, native desktop utility for LAN host discovery, live per-process ETW & socket monitoring, and 2.4 / 5 / 6 GHz Wi-Fi spectrum analysis — presented in a crisp, keyboard-friendly interface with Dark and Bright themes.
+
+[![Version](https://img.shields.io/badge/version-0.1.0-d99b43)](#installation--building)
+[![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-1e1b17)](#requirements)
+[![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB)](https://tauri.app)
+[![Rust](https://img.shields.io/badge/Rust-2021-orange)](https://www.rust-lang.org)
+[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-9NFLDWLSMKF4-0078D4)](https://apps.microsoft.com/detail/9NFLDWLSMKF4)
+
+</div>
+
+---
+
+## Screenshots
+
+> *Sensitive network identifiers (IPs, MAC addresses, device names, hostnames, user paths, SSIDs, and BSSIDs) are blurred in the screenshots below.*
+
+| LAN Host Discovery & Trust Matrix | Live Per-Process ETW Traffic & Sockets | Wi-Fi Spectrum Analyzer (2.4 / 5 / 6 GHz) |
+| :---: | :---: | :---: |
+| ![LAN Host Discovery](store/assets/screenshot-1-lan.png) | ![Local Process Traffic](store/assets/screenshot-2-procs.png) | ![Wi-Fi Spectrum Analyzer](store/assets/screenshot-3-wifi.png) |
+
+---
+
+## Key Features
+
+### `01: LAN_HOSTS` — Network Discovery & Trust Tracking
+- **Multi-protocol subnet discovery:** Combines ARP (`SendARP`), ICMP ping (`IcmpSendEcho`), NetBIOS (`NBSTAT`), mDNS, SSDP/UPnP description parsing, and passive DHCP fingerprinting.
+- **Port scanning & TLS inspection:** `quick` (52 ports), `standard` (100+ ports), and custom port ranges with HTTP banner/title capture and X.509 certificate metadata inspection.
+- **Trust & inventory management:** Classify hosts as `Safe`, `Unknown`, `Suspicious`, or `Untrusted`, edit custom names/categories/notes, and persist everything locally in `%APPDATA%\com.guidooswald.homesoc\`.
+- **Deep Device Investigation:** On-demand probing (HTTP/TLS, SNMPv2c, SMB2, WS-Discovery) plus privacy-conscious **24-bit OUI prefix** vendor lookup (`api.maclookup.app`) and public reference enrichment.
+- **Backup & Restore:** Export and import device inventory and scan snapshots as JSON using the native Windows **Save As** dialog.
+
+### `02: LOCAL_PROCS` — Real-Time Per-Process Traffic & Sockets
+- **Live ETW byte attribution:** Captures per-process Rx/Tx rates via `Microsoft-Windows-Winsock-AFD` ETW (gracefully falls back to socket-only enumeration if not elevated or in `Performance Log Users`).
+- **Smooth, epoch-aligned history graphs:** Fixed time-bucket downsampling (`1m`, `5m`, `15m`, `30m`, `1h`) keeps historical curves stable without morphing as they scroll into the past.
+- **Per-socket tracking with 30-minute retention:** Tracks accumulated `rx_bytes` and `tx_bytes` per socket (separated by locality), retains closed sockets for 30 minutes with a `LAST SEEN` column, and includes live search (`grep`) and sortable columns (`PROTO`, `STATE`, `LOCAL`, `REMOTE`, `TRAFFIC`, `LAST SEEN`).
+- **Scope filtering:** Toggle between `ALL_IP`, `NO_LOC` (exclude loopback/local NIC), and `NO_LAN` (external internet only).
+
+### `03: WIFI` — Spectrum Analyzer
+- **Tri-band visibility:** Renders overlapping channel curves across **2.4 GHz**, **5 GHz** (including DFS radar channel markers), and **6 GHz** bands via Win32 WLAN APIs (`WlanScan`, `WlanGetNetworkBssList`).
+- **Channel scoring & recommendations:** Identifies overlap warnings and recommends optimal clear channels.
+- **Station retention:** Keeps unseen stations visible for 60 seconds during continuous scanning so intermittent beacons do not flicker.
+
+### Desktop Ergonomics & Integration
+- **System telemetry dock:** Resizable split dock with **2/3 `LIVE_TRAFFIC`** and **1/3 `HOST_CPU`** (1 Hz Win32 `GetSystemTimes`).
+- **Browser Picker Modal:** Clicking any HTTP/HTTPS port, external IP, or reference URL opens a picker listing installed browsers, an **Incognito / Private** toggle, and a **Copy URL** button.
+- **Dark & Bright themes:** Persisted theme toggle that also themes the native Windows 11 title bar and window borders via Win32 `DwmSetWindowAttribute`.
+- **Build traceability:** Displays the version, git commit count build number, and short SHA directly in the Windows title bar, browser tab title, and header badge.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["React + TypeScript UI (Vite)"] -->|Tauri IPC| CORE["Rust Core (homesoc_lib)"]
+    UI -.->|Web Mode HTTP/SSE| SRV["homesoc-server (Axum, 127.0.0.1:1421)"]
+    SRV --> CORE
+    CORE --> SCAN["LAN Scanner<br/>(ARP, ICMP, Ports, mDNS, SSDP, NetBIOS)"]
+    CORE --> ETW["Process Traffic & Sockets<br/>(ETW AFD + IP Helper)"]
+    CORE --> WIFI["Wi-Fi Analyzer<br/>(Win32 WLAN API)"]
+    CORE --> SYS["System Telemetry<br/>(GetIfTable2 + GetSystemTimes)"]
+    CORE --> STORE["Local Inventory Store<br/>(%APPDATA%\\com.guidooswald.homesoc)"]
+```
+
+---
+
+## Keyboard Shortcuts
+
+| Key | View | Action |
+| --- | --- | --- |
+| `p` | Global | Toggle `02: LOCAL_PROCS` |
+| `w` | Global | Toggle `03: WIFI` |
+| `t` | Global | Toggle bottom telemetry dock |
+| `/` | `LAN_HOSTS` / `LOCAL_PROCS` | Focus search (`grep`) input |
+| `↑` / `↓` | `LAN_HOSTS` | Navigate device list |
+| `Esc` | Global | Blur input / clear active search |
+| `r` | `LOCAL_PROCS` | Refresh process snapshot |
+| `l` | `LOCAL_PROCS` | Cycle scope filter (`ALL_IP` → `NO_LOC` → `NO_LAN`) |
+
+---
+
+## Security & Privacy
+
+HomeSOC runs locally on your machine with **no cloud account, no ads, and no developer telemetry**.
+
+- **Security Audit:** See [SECURITY_REPORT.md](SECURITY_REPORT.md) for the full static security audit and applied remediations (strict RFC1918 SSDP SSRF & CRLF guards, Tauri WebView2 CSP, `Host`/`Origin` validation on the local Web Mode API, body/import size limits, `KNOWN_BROWSERS` registry allowlist, aligned Win32 FFI buffers, and atomic writes).
+- **Privacy Policy:** See [PRIVACY.md](PRIVACY.md).
+
+> **Note on ETW permissions:** Live per-process byte counters require running as Administrator or being a member of Windows' **Performance Log Users** group. Without that privilege, HomeSOC still displays active/recent TCP & UDP sockets, LAN discovery, host CPU, overall network traffic, and Wi-Fi spectrum data.
+
+---
+
+## Requirements
+
+- **OS:** Windows 11 x64 (Windows 10 2004+ / build `19041+` supported)
+- **For building from source:**
+  - [Node.js](https://nodejs.org/) 20+
+  - [Rust](https://www.rust-lang.org/tools/install) (stable, `msvc` toolchain)
+  - Windows 10/11 SDK (for `makeappx.exe` when building MSIX)
+
+---
+
+## Installation & Building
+
+### Microsoft Store
+Available via the Microsoft Store (Store ID: `9NFLDWLSMKF4`):
+- **Web:** https://apps.microsoft.com/detail/9NFLDWLSMKF4
+- **Store App:** `ms-windows-store://pdp/?productid=9NFLDWLSMKF4`
+
+### Run in Development / Web Mode
+```powershell
+npm install
+
+# Web Mode (starts homesoc-server on 127.0.0.1:1421 + Vite on 127.0.0.1:1420)
+npm run web
+
+# Web Mode and auto-open in browser
+npm run start
+```
+
+### Build Native Windows App (Tauri)
+```powershell
+npm run build        # Typecheck + Vite production bundle
+npm run tauri build  # Produces homesoc.exe, .msi, and -setup.exe
+```
+
+### Build Microsoft Store MSIX Package
+```powershell
+# Generate Store listing artwork (store/assets/*.png)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\generate-store-assets.ps1
+
+# Pack MSIX using Windows SDK makeappx.exe
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-msix.ps1
+```
+
+### Create Desktop Shortcut
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\create-desktop-shortcut.ps1
+```
+
+---
+
+## Testing & Verification
+
+```powershell
+# Run Rust unit tests
+cargo test --manifest-path src-tauri\Cargo.toml
+
+# Check all Rust targets (native app + homesoc-server)
+cargo check --manifest-path src-tauri\Cargo.toml --all-targets
+
+# Type-check frontend
+npx tsc --noEmit
+```
+
+---
+
+## Project Structure
+
+```text
+homeSOC/
+├── public/                 # App icons & CSP-safe theme-init.js
+├── scripts/                # MSIX packager, Store asset generator, launchers
+├── src/                    # React + TypeScript frontend
+│   ├── api/                # Tauri IPC & Web Mode HTTP client
+│   ├── components/         # LAN matrix, Process/Socket view, Wi-Fi spectrum, charts
+│   ├── context/            # Browser Picker modal context
+│   ├── types/              # Shared TypeScript interfaces
+│   └── utils/              # IP scope classification & tooltips
+├── src-tauri/              # Rust backend & Tauri v2 shell
+│   ├── src/bin/            # Companion homesoc-server (Axum)
+│   ├── src/scanner/        # ARP, ICMP, ports, mDNS, SSDP, NetBIOS, mobile ID
+│   ├── src/process_traffic.rs  # ETW AFD monitor, sockets, locality filtering
+│   ├── src/wifi.rs         # Win32 WLAN spectrum & channel recommendations
+│   ├── src/traffic.rs      # Interface throughput & CPU utilization
+│   ├── src/investigator.rs # Deep device investigation
+│   ├── src/browser.rs      # Installed browser discovery & validated launcher
+│   └── src/store.rs        # Atomic local JSON inventory store
+├── store/                  # Microsoft Store descriptions (EN/DE/ES/FR) & assets
+├── PRIVACY.md              # Privacy policy
+└── SECURITY_REPORT.md      # Security audit & remediation report
+```
+
+---
+
+## License
+
+See repository settings or contact the author via [GitHub Issues](https://github.com/guidooswald/homeSOC/issues).
