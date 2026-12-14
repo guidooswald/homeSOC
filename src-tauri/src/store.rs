@@ -35,6 +35,15 @@ fn parse_trust_status(val: Option<&Value>) -> Option<TrustStatus> {
     }
 }
 
+const MAX_IMPORT_RECORDS: usize = 10_000;
+const MAX_CUSTOM_NAME_CHARS: usize = 256;
+const MAX_CUSTOM_CATEGORY_CHARS: usize = 128;
+const MAX_NOTES_CHARS: usize = 8_192;
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    s.chars().take(max_chars).collect()
+}
+
 fn opt_non_empty(val: Option<&Value>) -> Option<String> {
     val.and_then(Value::as_str)
         .map(str::trim)
@@ -52,9 +61,9 @@ fn record_from_object(fallback_id: Option<&str>, obj: &serde_json::Map<String, V
 
     let id = normalize_id(&raw_id);
     let trust_status = parse_trust_status(obj.get("trust_status")).unwrap_or(TrustStatus::Unknown);
-    let custom_name = opt_non_empty(obj.get("custom_name"));
-    let custom_category = opt_non_empty(obj.get("custom_category"));
-    let notes = opt_non_empty(obj.get("notes"));
+    let custom_name = opt_non_empty(obj.get("custom_name")).map(|s| truncate_chars(&s, MAX_CUSTOM_NAME_CHARS));
+    let custom_category = opt_non_empty(obj.get("custom_category")).map(|s| truncate_chars(&s, MAX_CUSTOM_CATEGORY_CHARS));
+    let notes = opt_non_empty(obj.get("notes")).map(|s| truncate_chars(&s, MAX_NOTES_CHARS));
     let first_seen = opt_non_empty(obj.get("first_seen")).unwrap_or_else(|| now.to_string());
     let last_seen = opt_non_empty(obj.get("last_seen")).unwrap_or_else(|| now.to_string());
     let last_ip = opt_non_empty(obj.get("last_ip")).or_else(|| opt_non_empty(obj.get("ip")));
@@ -149,17 +158,17 @@ impl InventoryStore {
         entry.custom_name = update
             .custom_name
             .as_ref()
-            .map(|s| s.trim().to_string())
+            .map(|s| truncate_chars(s.trim(), MAX_CUSTOM_NAME_CHARS))
             .filter(|s| !s.is_empty());
         entry.custom_category = update
             .custom_category
             .as_ref()
-            .map(|s| s.trim().to_string())
+            .map(|s| truncate_chars(s.trim(), MAX_CUSTOM_CATEGORY_CHARS))
             .filter(|s| !s.is_empty());
         entry.notes = update
             .notes
             .as_ref()
-            .map(|s| s.trim().to_string())
+            .map(|s| truncate_chars(s.trim(), MAX_NOTES_CHARS))
             .filter(|s| !s.is_empty());
         if let Some(ref custom) = entry.custom_name {
             entry.last_display_name = Some(custom.clone());
@@ -220,6 +229,11 @@ impl InventoryStore {
             return Err(
                 "No valid HomeSOC device records found in the imported JSON file.".to_string(),
             );
+        }
+        if parsed.len() > MAX_IMPORT_RECORDS {
+            return Err(format!(
+                "Import exceeds maximum allowed record count ({MAX_IMPORT_RECORDS})."
+            ));
         }
 
         let mut added_count = 0usize;

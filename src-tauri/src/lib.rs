@@ -397,6 +397,10 @@ async fn save_json_file(
     default_name: String,
     content: String,
 ) -> Result<Option<String>, String> {
+    const MAX_EXPORT_BYTES: usize = 50 * 1024 * 1024;
+    if content.len() > MAX_EXPORT_BYTES {
+        return Err("Export payload exceeds maximum allowed size (50 MiB)".to_string());
+    }
     #[cfg(target_os = "windows")]
     {
         let hwnd_raw = app

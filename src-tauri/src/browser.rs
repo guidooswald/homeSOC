@@ -158,6 +158,17 @@ fn push_browser(
 }
 
 #[cfg(target_os = "windows")]
+fn windows_system_exe(rel_path: &str, fallback: &str) -> std::path::PathBuf {
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let candidate = std::path::PathBuf::from(root).join(rel_path);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    std::path::PathBuf::from(fallback)
+}
+
+#[cfg(target_os = "windows")]
 fn extract_exe_from_reg_value(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -172,7 +183,7 @@ fn extract_exe_from_reg_value(raw: &str) -> Option<String> {
         }
     }
     let lower = trimmed.to_ascii_lowercase();
-    if let Some(idx) = lower.find(".exe") {
+    if let Some(idx) = lower.rfind(".exe") {
         let candidate = trimmed[..idx + 4].trim().trim_matches('"');
         if Path::new(candidate).is_file() {
             return Some(candidate.to_string());
@@ -192,9 +203,10 @@ fn discover_registry_browsers(
         r"HKLM\SOFTWARE\Clients\StartMenuInternet",
         r"HKLM\SOFTWARE\WOW6432Node\Clients\StartMenuInternet",
     ];
+    let reg_exe = windows_system_exe(r"System32\reg.exe", "reg");
 
     for root in REG_ROOTS {
-        let mut cmd = Command::new("reg");
+        let mut cmd = Command::new(&reg_exe);
         cmd.args(["query", root, "/s", "/v", ""]);
         cmd.creation_flags(CREATE_NO_WINDOW);
         let Ok(output) = cmd.output() else {
@@ -223,6 +235,8 @@ fn discover_registry_browsers(
                 .unwrap_or("")
                 .to_ascii_lowercase();
 
+            // Only accept known browser executables from registry discovery to avoid
+            // launching arbitrary executables planted under user-writable HKCU keys.
             if let Some(spec) = KNOWN_BROWSERS
                 .iter()
                 .find(|s| s.exe_names.iter().any(|n| *n == exe_name))
@@ -240,21 +254,6 @@ fn discover_registry_browsers(
                     display,
                     exe_path,
                     spec.incognito_flag.to_string(),
-                );
-            } else {
-                let stem = Path::new(&exe_path)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Browser")
-                    .to_string();
-                push_browser(
-                    out,
-                    seen_paths,
-                    seen_ids,
-                    stem.to_ascii_lowercase(),
-                    stem,
-                    exe_path,
-                    String::new(),
                 );
             }
         }
@@ -318,7 +317,8 @@ pub fn open_url_in_browser(url: &str, browser_id: &str, incognito: bool) -> Resu
     if selected.id == "default" || selected.exe_path.is_empty() {
         #[cfg(target_os = "windows")]
         {
-            Command::new("explorer.exe")
+            let explorer = windows_system_exe("explorer.exe", "explorer.exe");
+            Command::new(explorer)
                 .arg(&clean_url)
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()

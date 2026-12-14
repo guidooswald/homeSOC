@@ -93,7 +93,11 @@ impl DhcpMonitor {
 
         let _ = fs::create_dir_all(&self.data_dir);
         if let Ok(json) = serde_json::to_string_pretty(&snapshot) {
-            let _ = fs::write(Self::file_path(&self.data_dir), json);
+            let final_path = Self::file_path(&self.data_dir);
+            let tmp_path = final_path.with_extension("json.tmp");
+            if fs::write(&tmp_path, json).is_ok() {
+                let _ = fs::rename(&tmp_path, &final_path);
+            }
         }
     }
 

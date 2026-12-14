@@ -1763,7 +1763,17 @@ async fn fetch_mac_lookup(
     mac: &str,
     notes: &mut Vec<String>,
 ) -> Option<OnlineMacLookup> {
-    let url = format!("https://api.maclookup.app/v2/macs/{mac}");
+    // Send only the 24-bit OUI prefix (6 hex chars) to avoid leaking the device's full MAC address.
+    let oui_prefix: String = mac
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .take(6)
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if oui_prefix.len() < 6 {
+        return None;
+    }
+    let url = format!("https://api.maclookup.app/v2/macs/{oui_prefix}");
     let resp = match client.get(&url).send().await {
         Ok(r) => r,
         Err(e) => {

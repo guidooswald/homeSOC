@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::extract::{DefaultBodyLimit, Query, Request, State};
+use axum::http::{header, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -346,6 +347,34 @@ async fn investigate_events_handler(
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
+async fn validate_local_request(
+    State(expected_port): State<u16>,
+    req: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    if let Some(host_val) = req.headers().get(header::HOST) {
+        let host = host_val.to_str().unwrap_or("").trim().to_ascii_lowercase();
+        let allowed = host == format!("127.0.0.1:{expected_port}")
+            || host == format!("localhost:{expected_port}")
+            || host == "127.0.0.1"
+            || host == "localhost";
+        if !allowed {
+            return Err(StatusCode::FORBIDDEN);
+        }
+    }
+    if let Some(origin_val) = req.headers().get(header::ORIGIN) {
+        let origin = origin_val.to_str().unwrap_or("").trim().to_ascii_lowercase();
+        let allowed = origin == format!("http://127.0.0.1:{expected_port}")
+            || origin == format!("http://localhost:{expected_port}")
+            || origin == "http://127.0.0.1:1420"
+            || origin == "http://localhost:1420";
+        if !allowed {
+            return Err(StatusCode::FORBIDDEN);
+        }
+    }
+    Ok(next.run(req).await)
+}
+
 #[allow(deprecated)]
 #[tokio::main]
 async fn main() {
@@ -387,7 +416,10 @@ async fn main() {
         .route("/api/device/meta", post(update_device_meta_handler))
         .route("/api/inventory", get(get_inventory_handler))
         .route("/api/inventory/info", get(get_inventory_info_handler))
-        .route("/api/inventory/import", post(import_inventory_handler))
+        .route(
+            "/api/inventory/import",
+            post(import_inventory_handler).layer(DefaultBodyLimit::max(5 * 1024 * 1024)),
+        )
         .route("/api/traffic", get(get_traffic_handler))
         .route("/api/processes/traffic", get(get_process_traffic_handler))
         .route("/api/wifi/scan", get(scan_wifi_handler))
@@ -399,6 +431,8 @@ async fn main() {
             post(cancel_deep_investigation_handler),
         )
         .route("/api/investigate/events", get(investigate_events_handler))
+        .layer(DefaultBodyLimit::max(256 * 1024))
+        .layer(middleware::from_fn_with_state(port, validate_local_request))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(addr)

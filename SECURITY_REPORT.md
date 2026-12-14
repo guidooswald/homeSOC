@@ -18,20 +18,20 @@ However, this deep scan identified **10 actionable findings** (3 **High**, 3 **M
 2. **Desktop Hardening & Windows Process Execution:** Tauri's Content Security Policy (`csp`) is explicitly set to `null`, removing defense-in-depth against script injection in WebView2. Additionally, `browser.rs` accepts arbitrary executables registered under user-writable `HKCU\SOFTWARE\Clients\StartMenuInternet` and invokes `reg` / `explorer.exe` without absolute paths.
 3. **Rust FFI Soundness & Resource Limits:** `enumerate_active_sockets()` casts `Vec<u8>` buffers to aligned Win32 table structs (`MIB_*TABLE_OWNER_PID`), creating potential undefined behavior from unaligned references. Several API endpoints and SSDP task loops also lack payload size or concurrency bounds.
 
-### Findings Summary
+### Findings Summary & Remediation Status
 
-| ID | Severity | Title | Primary Location | CWE |
-| --- | --- | --- | --- | --- |
-| **HS-01** | **High** | Unauthenticated local HTTP API with no CSRF, `Origin`, or `Host` validation | [homesoc-server.rs](src-tauri/src/bin/homesoc-server.rs) | CWE-306, CWE-352, CWE-346 |
-| **HS-02** | **High** | SSRF to loopback/link-local (`169.254.169.254`) and CRLF injection in SSDP UPnP fetcher | [ssdp.rs](src-tauri/src/scanner/ssdp.rs) | CWE-918, CWE-93, CWE-113 |
-| **HS-03** | **High** | Content Security Policy (CSP) disabled in Tauri WebView2 (`"csp": null`) | [tauri.conf.json](src-tauri/tauri.conf.json) | CWE-693, CWE-1021 |
-| **HS-04** | **Medium** | Arbitrary executable discovery via `HKCU` registry & unqualified binary names in `browser.rs` | [browser.rs](src-tauri/src/browser.rs) | CWE-426, CWE-427 |
-| **HS-05** | **Medium** | Unaligned pointer casts in `enumerate_active_sockets()` (`Vec<u8>` → `MIB_*TABLE_OWNER_PID`) | [process_traffic.rs](src-tauri/src/process_traffic.rs) | CWE-119, CWE-758 |
-| **HS-06** | **Medium** | Missing request body size limits and unbounded import/storage growth | [homesoc-server.rs](src-tauri/src/bin/homesoc-server.rs), [store.rs](src-tauri/src/store.rs) | CWE-400, CWE-770 |
-| **HS-07** | **Low** | Outbound disclosure of device MAC addresses and metadata during Deep Investigation | [investigator.rs](src-tauri/src/investigator.rs) | CWE-200, CWE-359 |
-| **HS-08** | **Low** | Disabled TLS certificate verification in port scanner (`CertCaptureVerifier`) | [ports.rs](src-tauri/src/scanner/ports.rs) | CWE-295 |
-| **HS-09** | **Low** | Raw pointer aliasing fragility in `handle_etw_event` & unbounded write in `save_json_file` | [process_traffic.rs](src-tauri/src/process_traffic.rs), [lib.rs](src-tauri/src/lib.rs) | CWE-758, CWE-400 |
-| **HS-10** | **Low** | Non-atomic writes in `dhcp_sniffer.rs` & unbounded task spawning in `enrich_ssdp_hits` | [dhcp_sniffer.rs](src-tauri/src/dhcp_sniffer.rs), [ssdp.rs](src-tauri/src/scanner/ssdp.rs) | CWE-362, CWE-770 |
+| ID | Severity | Title | Primary Location | CWE | Status |
+| --- | --- | --- | --- | --- | --- |
+| **HS-01** | **High** | Unauthenticated local HTTP API with no CSRF, `Origin`, or `Host` validation | [homesoc-server.rs](src-tauri/src/bin/homesoc-server.rs) | CWE-306, CWE-352, CWE-346 | **Mitigated** (`Host` & `Origin` middleware added; per-session bearer token deferred to avoid changing Web Mode UX) |
+| **HS-02** | **High** | SSRF to loopback/link-local (`169.254.169.254`) and CRLF injection in SSDP UPnP fetcher | [ssdp.rs](src-tauri/src/scanner/ssdp.rs) | CWE-918, CWE-93, CWE-113 | **Fixed** (RFC1918-only allowlist, responder IP match, CRLF/whitespace rejection) |
+| **HS-03** | **High** | Content Security Policy (CSP) disabled in Tauri WebView2 (`"csp": null`) | [tauri.conf.json](src-tauri/tauri.conf.json) | CWE-693, CWE-1021 | **Fixed** (Restrictive CSP enabled) |
+| **HS-04** | **Medium** | Arbitrary executable discovery via `HKCU` registry & unqualified binary names in `browser.rs` | [browser.rs](src-tauri/src/browser.rs) | CWE-426, CWE-427 | **Fixed** (Registry allowlisted to `KNOWN_BROWSERS`, `SystemRoot` absolute paths, `rfind(".exe")`) |
+| **HS-05** | **Medium** | Unaligned pointer casts in `enumerate_active_sockets()` (`Vec<u8>` → `MIB_*TABLE_OWNER_PID`) | [process_traffic.rs](src-tauri/src/process_traffic.rs) | CWE-119, CWE-758 | **Fixed** (8-byte-aligned `Vec<u64>` allocation) |
+| **HS-06** | **Medium** | Missing request body size limits and unbounded import/storage growth | [homesoc-server.rs](src-tauri/src/bin/homesoc-server.rs), [store.rs](src-tauri/src/store.rs) | CWE-400, CWE-770 | **Fixed** (`DefaultBodyLimit` 5 MiB import / 256 KiB default, 10k record & field length caps) |
+| **HS-07** | **Low** | Outbound disclosure of device MAC addresses and metadata during Deep Investigation | [investigator.rs](src-tauri/src/investigator.rs) | CWE-200, CWE-359 | **Fixed** (Truncated to 24-bit OUI prefix for `api.maclookup.app`) |
+| **HS-08** | **Low** | Disabled TLS certificate verification in port scanner (`CertCaptureVerifier`) | [ports.rs](src-tauri/src/scanner/ports.rs) | CWE-295 | **Accepted by Design** (Required to inspect self-signed LAN appliance certs) |
+| **HS-09** | **Low** | Raw pointer aliasing fragility in `handle_etw_event` & unbounded write in `save_json_file` | [process_traffic.rs](src-tauri/src/process_traffic.rs), [lib.rs](src-tauri/src/lib.rs) | CWE-758, CWE-400 | **Fixed** (Safe disjoint destructuring & 50 MiB export limit) |
+| **HS-10** | **Low** | Non-atomic writes in `dhcp_sniffer.rs` & unbounded task spawning in `enrich_ssdp_hits` | [dhcp_sniffer.rs](src-tauri/src/dhcp_sniffer.rs), [ssdp.rs](src-tauri/src/scanner/ssdp.rs) | CWE-362, CWE-770 | **Fixed** (Atomic temp-file rename & semaphore cap of 16 / max 256 hits) |
 
 ---
 

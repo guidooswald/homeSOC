@@ -50,17 +50,42 @@ pub fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
 }
 
 pub fn parse_private_http_url(url: &str) -> Option<(Ipv4Addr, u16, String)> {
-    let rest = url.trim().strip_prefix("http://")?;
+    let trimmed = url.trim();
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
+    let rest = trimmed.strip_prefix("http://")?;
     let (host_port, path) = match rest.split_once('/') {
         Some((hp, p)) => (hp, format!("/{p}")),
         None => (rest, "/".to_string()),
     };
+    if !path.starts_with('/')
+        || path
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
     let (host_str, port) = match host_port.rsplit_once(':') {
         Some((h, p)) => (h, p.parse::<u16>().ok()?),
         None => (host_port, 80),
     };
+    if port == 0 {
+        return None;
+    }
     let ip: Ipv4Addr = host_str.parse().ok()?;
-    if !(ip.is_private() || ip.is_link_local() || ip.is_loopback()) {
+    // Strictly allow RFC1918 private LAN IPv4 only; block loopback, link-local (169.254.x.x),
+    // unspecified, multicast, broadcast, and public addresses.
+    if !ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+    {
         return None;
     }
     Some((ip, port, path))
@@ -114,8 +139,11 @@ pub fn discover_ssdp_raw(window: Duration, cancel: &Arc<AtomicBool>) -> HashMap<
     hits
 }
 
-async fn fetch_upnp_xml(url: &str) -> Option<String> {
+async fn fetch_upnp_xml(url: &str, expected_ip: Ipv4Addr) -> Option<String> {
     let (ip, port, path) = parse_private_http_url(url)?;
+    if ip != expected_ip {
+        return None;
+    }
     let addr = SocketAddr::new(IpAddr::V4(ip), port);
     let mut stream = tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(addr))
         .await
@@ -154,13 +182,15 @@ async fn fetch_upnp_xml(url: &str) -> Option<String> {
 
 pub async fn enrich_ssdp_hits(raw_hits: HashMap<Ipv4Addr, SsdpRawHit>) -> HashMap<Ipv4Addr, UpnpInfo> {
     let mut fetched_locations: HashSet<String> = HashSet::new();
+    let sem = Arc::new(tokio::sync::Semaphore::new(16));
     let mut futures = Vec::new();
 
-    for (ip, hit) in raw_hits {
+    for (ip, hit) in raw_hits.into_iter().take(256) {
         let loc = hit.location.clone();
         let should_fetch = loc
             .as_ref()
             .is_some_and(|u| fetched_locations.insert(u.clone()));
+        let sem_clone = sem.clone();
 
         futures.push(async move {
             let mut info = UpnpInfo {
@@ -172,14 +202,17 @@ pub async fn enrich_ssdp_hits(raw_hits: HashMap<Ipv4Addr, SsdpRawHit>) -> HashMa
 
             if should_fetch {
                 if let Some(url) = loc {
-                    if let Some(xml) = fetch_upnp_xml(&url).await {
-                        info.friendly_name = extract_xml_tag(&xml, "friendlyName");
-                        info.manufacturer = extract_xml_tag(&xml, "manufacturer");
-                        info.model_name = extract_xml_tag(&xml, "modelName");
-                        info.model_number = extract_xml_tag(&xml, "modelNumber");
-                        info.device_type = extract_xml_tag(&xml, "deviceType");
-                        info.serial_number = extract_xml_tag(&xml, "serialNumber");
-                        info.presentation_url = extract_xml_tag(&xml, "presentationURL");
+                    let _permit = sem_clone.acquire().await.ok();
+                    if _permit.is_some() {
+                        if let Some(xml) = fetch_upnp_xml(&url, ip).await {
+                            info.friendly_name = extract_xml_tag(&xml, "friendlyName");
+                            info.manufacturer = extract_xml_tag(&xml, "manufacturer");
+                            info.model_name = extract_xml_tag(&xml, "modelName");
+                            info.model_number = extract_xml_tag(&xml, "modelNumber");
+                            info.device_type = extract_xml_tag(&xml, "deviceType");
+                            info.serial_number = extract_xml_tag(&xml, "serialNumber");
+                            info.presentation_url = extract_xml_tag(&xml, "presentationURL");
+                        }
                     }
                 }
             }
@@ -242,5 +275,8 @@ mod tests {
         assert!(parse_private_http_url("http://192.168.1.1:49000/igddesc.xml").is_some());
         assert!(parse_private_http_url("http://8.8.8.8/evil.xml").is_none());
         assert!(parse_private_http_url("https://192.168.1.1/desc.xml").is_none());
+        assert!(parse_private_http_url("http://127.0.0.1:1421/api/health").is_none());
+        assert!(parse_private_http_url("http://169.254.169.254/latest/meta-data/").is_none());
+        assert!(parse_private_http_url("http://192.168.1.1/desc.xml\r\nX-Injected: 1").is_none());
     }
 }

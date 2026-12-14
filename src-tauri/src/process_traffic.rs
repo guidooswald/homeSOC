@@ -804,18 +804,18 @@ impl ProcessTrafficMonitor {
         let Ok(mut guard) = self.inner.lock() else {
             return;
         };
-        let local_ips = &guard.local_ips as *const HashSet<IpAddr>;
-        // `local_ips` is disjoint from `guard.tracker` and `guard.pending_bytes`.
-        let delta = unsafe {
-            guard
-                .tracker
-                .process_record(event_id, keyword, header_pid, user_data, &*local_ips)
-        };
+        let MonitorInner {
+            ref local_ips,
+            ref mut tracker,
+            ref mut pending_bytes,
+            ref mut pending_socket_bytes,
+            ..
+        } = *guard;
+        let delta = tracker.process_record(event_id, keyword, header_pid, user_data, local_ips);
         if let Some(d) = delta {
-            let entry = guard.pending_bytes.entry(d.pid).or_default();
+            let entry = pending_bytes.entry(d.pid).or_default();
             entry.add_delta(d.locality, d.rx, d.tx);
-            let sock_entry = guard
-                .pending_socket_bytes
+            let sock_entry = pending_socket_bytes
                 .entry(d.pid)
                 .or_default()
                 .entry((d.local_port, d.remote))
@@ -1622,7 +1622,7 @@ fn tcp_state_rank(state: &str) -> u8 {
 unsafe fn fetch_ip_helper_table(
     is_tcp: bool,
     family: u32,
-) -> Result<Vec<u8>, u32> {
+) -> Result<Vec<u64>, u32> {
     let mut size: u32 = 0;
     for _ in 0..4 {
         let status = if is_tcp {
@@ -1647,7 +1647,10 @@ unsafe fn fetch_ip_helper_table(
         if status != ERROR_INSUFFICIENT_BUFFER && size == 0 {
             return Err(status);
         }
-        let mut buf = vec![0u8; (size as usize).max(64)];
+        // Allocate as Vec<u64> so the buffer is 8-byte aligned for all MIB_*TABLE_OWNER_PID structs.
+        let u64_len = (size as usize).max(64).div_ceil(size_of::<u64>());
+        let mut buf = vec![0u64; u64_len];
+        size = (buf.len() * size_of::<u64>()) as u32;
         let status2 = if is_tcp {
             GetExtendedTcpTable(
                 buf.as_mut_ptr() as *mut c_void,
@@ -1683,10 +1686,11 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
     unsafe {
         // TCP IPv4
         if let Ok(buf) = fetch_ip_helper_table(true, AF_INET as u32) {
-            if buf.len() >= size_of::<u32>() {
+            let byte_len = buf.len() * size_of::<u64>();
+            if byte_len >= size_of::<u32>() {
                 let table = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
                 let count = table.dwNumEntries as usize;
-                let max_fit = buf.len().saturating_sub(4) / size_of::<MIB_TCPROW_OWNER_PID>();
+                let max_fit = byte_len.saturating_sub(4) / size_of::<MIB_TCPROW_OWNER_PID>();
                 let rows = std::slice::from_raw_parts(table.table.as_ptr(), count.min(max_fit));
                 for r in rows {
                     let local_addr = Ipv4Addr::from(r.dwLocalAddr.to_ne_bytes()).to_string();
@@ -1719,10 +1723,11 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
 
         // TCP IPv6
         if let Ok(buf) = fetch_ip_helper_table(true, AF_INET6 as u32) {
-            if buf.len() >= size_of::<u32>() {
+            let byte_len = buf.len() * size_of::<u64>();
+            if byte_len >= size_of::<u32>() {
                 let table = &*(buf.as_ptr() as *const MIB_TCP6TABLE_OWNER_PID);
                 let count = table.dwNumEntries as usize;
-                let max_fit = buf.len().saturating_sub(4) / size_of::<MIB_TCP6ROW_OWNER_PID>();
+                let max_fit = byte_len.saturating_sub(4) / size_of::<MIB_TCP6ROW_OWNER_PID>();
                 let rows = std::slice::from_raw_parts(table.table.as_ptr(), count.min(max_fit));
                 for r in rows {
                     let local_addr = Ipv6Addr::from(r.ucLocalAddr).to_string();
@@ -1755,10 +1760,11 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
 
         // UDP IPv4
         if let Ok(buf) = fetch_ip_helper_table(false, AF_INET as u32) {
-            if buf.len() >= size_of::<u32>() {
+            let byte_len = buf.len() * size_of::<u64>();
+            if byte_len >= size_of::<u32>() {
                 let table = &*(buf.as_ptr() as *const MIB_UDPTABLE_OWNER_PID);
                 let count = table.dwNumEntries as usize;
-                let max_fit = buf.len().saturating_sub(4) / size_of::<MIB_UDPROW_OWNER_PID>();
+                let max_fit = byte_len.saturating_sub(4) / size_of::<MIB_UDPROW_OWNER_PID>();
                 let rows = std::slice::from_raw_parts(table.table.as_ptr(), count.min(max_fit));
                 for r in rows {
                     map.entry(r.dwOwningPid).or_default().push(ProcessConnection {
@@ -1780,10 +1786,11 @@ pub fn enumerate_active_sockets() -> HashMap<u32, Vec<ProcessConnection>> {
 
         // UDP IPv6
         if let Ok(buf) = fetch_ip_helper_table(false, AF_INET6 as u32) {
-            if buf.len() >= size_of::<u32>() {
+            let byte_len = buf.len() * size_of::<u64>();
+            if byte_len >= size_of::<u32>() {
                 let table = &*(buf.as_ptr() as *const MIB_UDP6TABLE_OWNER_PID);
                 let count = table.dwNumEntries as usize;
-                let max_fit = buf.len().saturating_sub(4) / size_of::<MIB_UDP6ROW_OWNER_PID>();
+                let max_fit = byte_len.saturating_sub(4) / size_of::<MIB_UDP6ROW_OWNER_PID>();
                 let rows = std::slice::from_raw_parts(table.table.as_ptr(), count.min(max_fit));
                 for r in rows {
                     map.entry(r.dwOwningPid).or_default().push(ProcessConnection {
