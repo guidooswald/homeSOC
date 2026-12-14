@@ -1,0 +1,44 @@
+# Privacy Policy — HomeSOC
+
+**Last updated:** 2026-12-14  
+**Publisher:** guidooswald  
+**Repository:** https://github.com/guidooswald/homeSOC
+
+HomeSOC is a local Windows 11 network security and diagnostics utility. It does **not** require an account, does **not** run ads, and does **not** transmit analytics, telemetry, or inventory data to the developer.
+
+## 1. Data Processed Locally on Your Device
+
+To provide its core features, HomeSOC reads and processes the following information strictly on your local computer:
+
+- **LAN & Network Discovery Data:** IP addresses, MAC addresses, OUI vendor names, hostnames, open ports, and service banners discovered on the local subnet you choose to scan.
+- **Process & Socket Telemetry:** Local Windows process names, executable paths, PIDs, active/recent TCP/UDP sockets, and per-process byte counters (via Windows ETW and IP Helper APIs).
+- **Wi-Fi Spectrum Data:** Visible nearby SSIDs, BSSIDs, channels, signal levels, and adapter status (via Windows WLAN APIs).
+- **User Inventory Metadata:** Custom device names, categories, trust labels, notes, and UI theme/layout preferences you save.
+
+## 2. Where Data Is Stored
+
+All persistent data (device inventory, last scan snapshot, DHCP fingerprint cache, and UI theme preference) is stored **locally** in your Windows user profile directory:
+
+```
+%APPDATA%\com.guidooswald.homesoc\
+```
+
+You can export your inventory as JSON at any time using the built-in export dialog, and you can delete all stored data by removing that folder.
+
+## 3. Optional Outbound Network Requests
+
+HomeSOC runs locally and does not phone home. Outbound internet requests occur **only** when you explicitly trigger optional features:
+
+- **Deep Investigation:** When you run a Deep Investigation on a LAN device, HomeSOC may query third-party public services to help identify the device:
+  - `api.maclookup.app` — receives **only the 24-bit OUI vendor prefix** (first 6 hex characters), never the full 48-bit MAC address.
+  - `api.duckduckgo.com`, `en.wikipedia.org`, and `www.wikidata.org` — receive public device/model search terms derived from vendor or banner strings.
+- **External IP / Link Lookup:** When you click a port, IP, or link and choose a browser in the Browser Picker dialog, HomeSOC opens that URL in the browser you selected.
+
+## 4. Third-Party Sharing
+
+HomeSOC does not sell, rent, or share personal information with third parties. Aside from the optional user-initiated lookups listed in Section 3, no data leaves your machine.
+
+## 5. Contact
+
+If you have questions or privacy concerns regarding HomeSOC, please open an issue at:  
+https://github.com/guidooswald/homeSOC/issues
