@@ -1,10 +1,13 @@
 # HomeSOC — Microsoft Store Listing Metadata
 
-## Identity (Fill from Partner Center after reserving "homeSOC")
-- **App Name:** HomeSOC
-- **Package/Identity/Name:** `<FROM_PARTNER_CENTER>`
-- **Package/Identity/Publisher:** `<FROM_PARTNER_CENTER>`
-- **Publisher Display Name:** Guido Oswald
+## Identity (Reserved in Partner Center)
+- **App Name:** homeSOC
+- **Store ID:** `9NFLDWLSMKF4`
+- **Partner Center:** `https://partner.microsoft.com/de-de/dashboard/products/9NFLDWLSMKF4/overview`
+- **Package/Identity/Name:** `guidooswald.homeSOC`
+- **Package/Identity/Publisher:** `CN=4B938E11-DD71-4D17-BB73-B7B777963388`
+- **Package Family Name (PFN):** `guidooswald.homeSOC_dn6k6q18p8x6c`
+- **Publisher Display Name:** `guidooswald`
 - **Version:** `0.1.0.0` (matches `0.1.0`)
 - **Architecture:** `x64`
 - **Category:** Utilities & tools → Networking / Security

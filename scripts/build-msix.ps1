@@ -1,7 +1,7 @@
 param(
-    [string]$IdentityName = "GuidoOswald.HomeSOC",
-    [string]$Publisher = "CN=00000000-0000-0000-0000-000000000000",
-    [string]$PublisherDisplayName = "Guido Oswald",
+    [string]$IdentityName = "guidooswald.homeSOC",
+    [string]$Publisher = "CN=4B938E11-DD71-4D17-BB73-B7B777963388",
+    [string]$PublisherDisplayName = "guidooswald",
     [string]$Version = "0.1.0.0"
 )
 
