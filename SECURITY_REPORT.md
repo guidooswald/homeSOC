@@ -1,8 +1,8 @@
 # HomeSOC Security Vulnerability Report
 
 - **Date:** 2026-12-14
-- **Repository:** `homeSOC` (`v0.1.0`)
-- **Commit Baseline:** `f5e070b` (`master`)
+- **Repository:** `homeSOC` (`v0.1.0`, build `63` / `f2141b9` at remediation)
+- **Audit Baseline:** `f5e070b` (`master`) · **Last Updated:** `f2141b9` (remediations + strict CSP inline-script extraction)
 - **Scope:** Full static source code and configuration audit across Rust backend (`src-tauri/`), Tauri desktop configuration (`src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`), React/TypeScript frontend (`src/`), launcher scripts (`scripts/`), and dependency manifests (`package.json`, `src-tauri/Cargo.toml`).
 - **Assessment Type:** Defensive source code security audit (no exploit payloads included).
 
@@ -289,3 +289,14 @@ Document clearly in code and UI that scanned TLS metadata is **unverified / self
 3. **Hardening (Low):**
    - Fix **HS-07**: Truncate MAC lookups to the 24-bit OUI prefix and add a local-only investigation mode.
    - Fix **HS-09 & HS-10**: Remove the unnecessary `unsafe` pointer cast in `handle_etw_event`, add a semaphore/cap in `enrich_ssdp_hits`, use atomic writes in `dhcp_sniffer.rs`, and add `cargo audit` to CI.
+
+---
+
+## Post-Remediation Update (2026-12-14)
+
+- **Strict CSP follow-up (HS-03):** Extracted the inline theme-init `<script>` from `index.html` into `public/theme-init.js` (`<script src="/theme-init.js"></script>`) so WebView2 runs cleanly under `script-src 'self'` with zero inline-script CSP violations.
+- **Build traceability:** Added version and build number (`v<CARGO_PKG_VERSION> (build <git-count> · <git-hash>)`) to the native Windows title bar (`src-tauri/src/lib.rs`), browser tab title (`src/main.tsx`), and header brand badge (`src/components/HeaderBar.tsx`).
+- **Remaining items:**
+  - **HS-01** per-session bearer token authentication (optional future enhancement for Web Mode; `Host` & `Origin` validation is already active).
+  - **HS-08** `CertCaptureVerifier` remains intentionally unverified for self-signed LAN device certificate inspection.
+  - **HS-11** Install `cargo-audit` in CI to monitor RustSec advisories.

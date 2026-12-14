@@ -85,8 +85,14 @@ export function HeaderBar({
             height={18}
             aria-hidden="true"
           />
-          <TuiTooltip {...FIELD_EXPLANATIONS.brandBadge}>
-            <span className="tui-session-badge">HOMESOC::0.1</span>
+          <TuiTooltip
+            title={`HOMESOC v${__APP_VERSION__}`}
+            body={`Build ${__BUILD_NUMBER__} (${__BUILD_HASH__})`}
+            note={FIELD_EXPLANATIONS.brandBadge.body}
+          >
+            <span className="tui-session-badge">
+              HOMESOC::v{__APP_VERSION__}·b{__BUILD_NUMBER__}
+            </span>
           </TuiTooltip>
           <TuiTooltip
             {...(runtimeMode === "tauri"

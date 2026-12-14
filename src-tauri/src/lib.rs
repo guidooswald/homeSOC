@@ -474,6 +474,13 @@ pub fn run() {
                     }
                 }
                 apply_window_theme(&window, &initial_theme);
+                let title = format!(
+                    "HomeSOC v{} (build {} · {}) — Home Network Security Operations Center",
+                    env!("CARGO_PKG_VERSION"),
+                    env!("HOMESOC_BUILD_NUMBER"),
+                    env!("HOMESOC_BUILD_HASH")
+                );
+                let _ = window.set_title(&title);
                 let _ = window.unminimize();
                 let _ = window.show();
                 let _ = window.set_always_on_top(true);
