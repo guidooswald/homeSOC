@@ -33,8 +33,10 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::models::{
-    ProcessConnection, ProcessTrafficInfo, ProcessTrafficSample, ProcessTrafficSnapshot,
+    ProcessConnection, ProcessSecuritySummary, ProcessTrafficInfo, ProcessTrafficSample,
+    ProcessTrafficSnapshot,
 };
+use crate::process_security::{OfflineSecurityInput, ProcessSecurityEngine};
 
 const MAX_HISTORY_SECS: i64 = 3600;
 const FIVE_MIN_MS: i64 = 300_000;
@@ -643,6 +645,8 @@ struct ProcessRecordState {
     pid: u32,
     name: String,
     exe_path: Option<String>,
+    parent_pid: Option<u32>,
+    parent_name: Option<String>,
     exe_queried: bool,
     alive: bool,
     last_seen_ms: i64,
@@ -676,6 +680,7 @@ struct MonitorInner {
 pub struct ProcessTrafficMonitor {
     inner: Mutex<MonitorInner>,
     stop_requested: AtomicBool,
+    security: Arc<ProcessSecurityEngine>,
 }
 
 impl ProcessTrafficMonitor {
@@ -683,7 +688,19 @@ impl ProcessTrafficMonitor {
         Self::with_local_ips(collect_local_host_ips())
     }
 
+    pub fn with_security(security: Arc<ProcessSecurityEngine>) -> Self {
+        Self::with_local_ips_and_security(collect_local_host_ips(), security)
+    }
+
     pub fn with_local_ips(local_ips: HashSet<IpAddr>) -> Self {
+        let ephemeral = std::env::temp_dir().join("homesoc-ephemeral-sec");
+        Self::with_local_ips_and_security(local_ips, Arc::new(ProcessSecurityEngine::new(ephemeral)))
+    }
+
+    pub fn with_local_ips_and_security(
+        local_ips: HashSet<IpAddr>,
+        security: Arc<ProcessSecurityEngine>,
+    ) -> Self {
         Self {
             inner: Mutex::new(MonitorInner {
                 started_at: Instant::now(),
@@ -699,7 +716,38 @@ impl ProcessTrafficMonitor {
                 dns_in_flight: HashSet::new(),
             }),
             stop_requested: AtomicBool::new(false),
+            security,
         }
+    }
+
+    pub fn resolve_process_for_security(
+        &self,
+        pid: u32,
+    ) -> Option<(String, Option<String>, Option<u32>, Option<String>, bool)> {
+        let guard = self.inner.lock().ok()?;
+        let rec = guard.processes.get(&pid)?;
+        let exe_path = rec
+            .exe_path
+            .clone()
+            .or_else(|| if rec.alive { query_process_exe_path(pid) } else { None });
+        let has_external = rec.connections.iter().any(|c| {
+            c.remote_addr
+                .as_deref()
+                .and_then(parse_ip_str)
+                .is_some_and(|ip| {
+                    matches!(
+                        classify_ip_locality(ip, &guard.local_ips),
+                        TrafficLocality::External
+                    )
+                })
+        });
+        Some((
+            rec.name.clone(),
+            exe_path,
+            rec.parent_pid,
+            rec.parent_name.clone(),
+            has_external,
+        ))
     }
 
     pub fn set_local_ips(&self, local_ips: HashSet<IpAddr>) {
@@ -836,6 +884,20 @@ impl ProcessTrafficMonitor {
         now_ms: i64,
         pending: HashMap<u32, PendingTraffic>,
         live_procs: &HashMap<u32, String>,
+        live_sockets: HashMap<u32, Vec<ProcessConnection>>,
+    ) {
+        let with_parents: HashMap<u32, (String, u32)> = live_procs
+            .iter()
+            .map(|(&pid, name)| (pid, (name.clone(), 0u32)))
+            .collect();
+        self.record_tick_with_parents(now_ms, pending, &with_parents, live_sockets);
+    }
+
+    pub fn record_tick_with_parents(
+        &self,
+        now_ms: i64,
+        pending: HashMap<u32, PendingTraffic>,
+        live_procs: &HashMap<u32, (String, u32)>,
         mut live_sockets: HashMap<u32, Vec<ProcessConnection>>,
     ) {
         let Ok(mut guard) = self.inner.lock() else {
@@ -845,10 +907,16 @@ impl ProcessTrafficMonitor {
         let mut pending_sockets = std::mem::take(&mut guard.pending_socket_bytes);
         let cutoff_1h = now_ms - MAX_HISTORY_SECS * 1000;
 
-        for (pid, proc_name) in live_procs {
+        for (pid, (proc_name, ppid_raw)) in live_procs {
             let has_sockets = live_sockets.contains_key(pid);
             let has_traffic = pending.contains_key(pid);
             if has_sockets || has_traffic || guard.processes.contains_key(pid) {
+                let parent_pid = if *ppid_raw != 0 && *ppid_raw != *pid {
+                    Some(*ppid_raw)
+                } else {
+                    None
+                };
+                let parent_name = parent_pid.and_then(|p| live_procs.get(&p).map(|(n, _)| n.clone()));
                 let rec = guard
                     .processes
                     .entry(*pid)
@@ -856,6 +924,8 @@ impl ProcessTrafficMonitor {
                         pid: *pid,
                         name: proc_name.clone(),
                         exe_path: None,
+                        parent_pid,
+                        parent_name: parent_name.clone(),
                         exe_queried: false,
                         alive: true,
                         last_seen_ms: now_ms,
@@ -866,6 +936,12 @@ impl ProcessTrafficMonitor {
                 if rec.name != *proc_name {
                     rec.name = proc_name.clone();
                     rec.exe_queried = false;
+                }
+                if rec.parent_pid.is_none() && parent_pid.is_some() {
+                    rec.parent_pid = parent_pid;
+                }
+                if rec.parent_name.is_none() && parent_name.is_some() {
+                    rec.parent_name = parent_name;
                 }
                 rec.alive = true;
                 rec.last_seen_ms = now_ms;
@@ -945,10 +1021,16 @@ impl ProcessTrafficMonitor {
         // Attribute any pending traffic for short-lived processes that already exited before the tick
         for (&pid, p) in &pending {
             if p.is_non_zero() && !guard.processes.contains_key(&pid) {
-                let fallback_name = live_procs
+                let (fallback_name, ppid_raw) = live_procs
                     .get(&pid)
                     .cloned()
-                    .unwrap_or_else(|| format!("pid-{pid}"));
+                    .unwrap_or_else(|| (format!("pid-{pid}"), 0));
+                let parent_pid = if ppid_raw != 0 && ppid_raw != pid {
+                    Some(ppid_raw)
+                } else {
+                    None
+                };
+                let parent_name = parent_pid.and_then(|pp| live_procs.get(&pp).map(|(n, _)| n.clone()));
                 let alive = live_procs.contains_key(&pid);
                 guard.processes.insert(
                     pid,
@@ -960,6 +1042,8 @@ impl ProcessTrafficMonitor {
                         } else {
                             None
                         },
+                        parent_pid,
+                        parent_name,
                         exe_queried: true,
                         alive,
                         last_seen_ms: now_ms,
@@ -1179,10 +1263,34 @@ impl ProcessTrafficMonitor {
                 filter_mode,
             );
 
+            let has_external_connection = rec.connections.iter().any(|c| {
+                c.remote_addr
+                    .as_deref()
+                    .and_then(parse_ip_str)
+                    .is_some_and(|ip| {
+                        matches!(
+                            classify_ip_locality(ip, &guard.local_ips),
+                            TrafficLocality::External
+                        )
+                    })
+            });
+            let sec_summary: ProcessSecuritySummary =
+                self.security.evaluate_process_offline(&OfflineSecurityInput {
+                    pid: rec.pid,
+                    name: &rec.name,
+                    exe_path: rec.exe_path.as_deref(),
+                    parent_pid: rec.parent_pid,
+                    parent_name: rec.parent_name.as_deref(),
+                    has_external_connection,
+                });
+
             out_procs.push(ProcessTrafficInfo {
                 pid: rec.pid,
                 name: rec.name.clone(),
                 exe_path: rec.exe_path.clone(),
+                parent_pid: rec.parent_pid,
+                parent_name: rec.parent_name.clone(),
+                security: Some(sec_summary),
                 alive: rec.alive,
                 current_rx_bps,
                 current_tx_bps,
@@ -1564,9 +1672,16 @@ pub fn query_process_exe_path(pid: u32) -> Option<String> {
 }
 
 pub fn enumerate_processes() -> HashMap<u32, String> {
+    enumerate_processes_with_parents()
+        .into_iter()
+        .map(|(pid, (name, _))| (pid, name))
+        .collect()
+}
+
+pub fn enumerate_processes_with_parents() -> HashMap<u32, (String, u32)> {
     let mut map = HashMap::new();
-    map.insert(0, "System Idle Process".to_string());
-    map.insert(4, "System".to_string());
+    map.insert(0, ("System Idle Process".to_string(), 0));
+    map.insert(4, ("System".to_string(), 0));
 
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -1579,7 +1694,7 @@ pub fn enumerate_processes() -> HashMap<u32, String> {
             loop {
                 let name = decode_utf16_z(&entry.szExeFile);
                 if !name.is_empty() {
-                    map.insert(entry.th32ProcessID, name);
+                    map.insert(entry.th32ProcessID, (name, entry.th32ParentProcessID));
                 }
                 if Process32NextW(snap, &mut entry) == 0 {
                     break;
@@ -1845,7 +1960,7 @@ pub fn start_process_traffic_monitor(monitor: Arc<ProcessTrafficMonitor>) -> Pro
             let refresh_local_ips = tick_count % 30 == 1;
             let pending = sampler_monitor.drain_pending_bytes();
             if let Ok((live_procs, live_sockets, refreshed_ips)) = tokio::task::spawn_blocking(move || {
-                let procs = enumerate_processes();
+                let procs = enumerate_processes_with_parents();
                 let sockets = enumerate_active_sockets();
                 let ips = if refresh_local_ips {
                     Some(collect_local_host_ips())
@@ -1860,7 +1975,7 @@ pub fn start_process_traffic_monitor(monitor: Arc<ProcessTrafficMonitor>) -> Pro
                     sampler_monitor.set_local_ips(ips);
                 }
                 let now_ms = Utc::now().timestamp_millis();
-                sampler_monitor.record_tick(now_ms, pending, &live_procs, live_sockets);
+                sampler_monitor.record_tick_with_parents(now_ms, pending, &live_procs, live_sockets);
 
                 for ip in sampler_monitor.collect_ips_needing_dns() {
                     let mon = sampler_monitor.clone();

@@ -253,10 +253,93 @@ export interface ProcessTrafficSample {
   tx_bps: number;
 }
 
+export interface ProcessRiskFactor {
+  severity: "info" | "warning" | "high" | "critical";
+  code: string;
+  title: string;
+  detail: string;
+}
+
+export type ProcessRating =
+  | "verified"
+  | "unverified"
+  | "suspicious"
+  | "malicious"
+  | "system";
+
+export type ProcessSignatureStatus =
+  | "trusted"
+  | "catalog_trusted"
+  | "untrusted"
+  | "unsigned"
+  | "unavailable"
+  | "pending";
+
+export interface ProcessSecuritySummary {
+  rating: ProcessRating;
+  score: number;
+  signature_status: ProcessSignatureStatus;
+  signer: string | null;
+  signature_detail: string | null;
+  is_lotl_binary: boolean;
+  suspicious_path: boolean;
+  masquerading: boolean;
+  online_checked: boolean;
+  online_verdict: string | null;
+  sha256: string | null;
+  reasons: ProcessRiskFactor[];
+}
+
+export interface HashProviderResult {
+  provider: string;
+  display_name: string;
+  status:
+    | "malicious"
+    | "suspicious"
+    | "known_good"
+    | "not_found"
+    | "skipped"
+    | "rate_limited"
+    | "error";
+  summary: string;
+  detail: string | null;
+  detections: number | null;
+  total_engines: number | null;
+  detection_pct: number | null;
+  trust_score: number | null;
+  tags: string[];
+  permalink: string | null;
+}
+
+export interface ProcessHashCheckResult {
+  pid: number;
+  name: string;
+  exe_path: string;
+  file_size: number;
+  sha256: string;
+  checked_at: string;
+  from_cache: boolean;
+  security: ProcessSecuritySummary;
+  providers: HashProviderResult[];
+}
+
+export interface ThreatIntelKeyStatus {
+  has_virustotal_key: boolean;
+  has_malwarebazaar_key: boolean;
+}
+
+export interface ThreatIntelKeysUpdate {
+  virustotal_api_key?: string | null;
+  malwarebazaar_auth_key?: string | null;
+}
+
 export interface ProcessTrafficInfo {
   pid: number;
   name: string;
   exe_path: string | null;
+  parent_pid?: number | null;
+  parent_name?: string | null;
+  security?: ProcessSecuritySummary | null;
   alive: boolean;
   current_rx_bps: number;
   current_tx_bps: number;

@@ -300,3 +300,12 @@ Document clearly in code and UI that scanned TLS metadata is **unverified / self
   - **HS-01** per-session bearer token authentication (optional future enhancement for Web Mode; `Host` & `Origin` validation is already active).
   - **HS-08** `CertCaptureVerifier` remains intentionally unverified for self-signed LAN device certificate inspection.
   - **HS-11** Install `cargo-audit` in CI to monitor RustSec advisories.
+
+---
+
+## Process Security & Click-Only Hash Lookup Addendum (2026-12-18)
+
+- **Offline Authenticode & Catalog verification (`src-tauri/src/process_security.rs`):** All automatic `WinVerifyTrust` embedded and `CryptCATAdmin*` catalog checks pass `WTD_REVOKE_NONE` and `WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE`, preventing Windows Crypto from triggering background CRL/OCSP/AIA HTTP requests during passive monitoring.
+- **PID-bound executable hashing:** `check_process_hash` and `/api/processes/hash-check` accept only a tracked `pid` (never a client-supplied file path), resolve `exe_path` exclusively from `ProcessTrafficMonitor`, enforce a 512 MiB file size cap, and transmit only the computed SHA-256 hex digest.
+- **API key hygiene & header injection protection:** Optional user-supplied VirusTotal and MalwareBazaar keys are validated (`validate_api_key`) to reject control/whitespace/CR/LF/non-ASCII characters and > 256-character inputs, persisted atomically via temp-file rename in `%APPDATA%\com.guidooswald.homesoc\threat_intel_keys.json`, and never echoed back over IPC or HTTP (`ThreatIntelKeyStatus` exposes boolean presence flags only).
+- **Strict click-only outbound lookups & CSP preservation:** Online lookups (Team Cymru MHR via `DnsQuery_W`, CIRCL Hashlookup honoring `KnownMalicious` before `known_good`, plus key-gated VirusTotal with 4 req/min rate limiting and MalwareBazaar) run strictly on explicit user click inside the Rust backend, leaving `src-tauri/tauri.conf.json` CSP (`default-src 'self'`) unchanged.

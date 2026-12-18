@@ -9,11 +9,22 @@ import {
   useState,
 } from "react";
 import {
+  checkProcessHash,
+  getProcessHashCache,
+  getThreatIntelKeyStatus,
+  saveThreatIntelKeys,
+} from "../api/client";
+import {
   DeviceInfo,
+  HashProviderResult,
+  ProcessHashCheckResult,
+  ProcessRating,
+  ProcessSecuritySummary,
   ProcessTrafficInfo,
   ProcessTrafficSample,
   ProcessTrafficSnapshot,
   ProcTrafficFilter,
+  ThreatIntelKeyStatus,
   TrafficWindow,
 } from "../types/network";
 import { FIELD_EXPLANATIONS } from "../utils/explanations";
@@ -23,10 +34,102 @@ import { TuiTooltip } from "./TuiTooltip";
 import { ExternalIpInfoLink } from "./ExternalIpInfoLink";
 import { useUrlOpener } from "../context/UrlOpenContext";
 
-type ProcFilterKey = "all" | "active" | "established" | "listening";
-type ProcSortKey = "traffic5m" | "live" | "name" | "sockets";
+type ProcFilterKey = "all" | "active" | "established" | "listening" | "risky";
+type ProcSortKey = "traffic5m" | "live" | "name" | "sockets" | "risk";
 type SocketSortKey = "proto" | "state" | "local" | "remote" | "traffic" | "lastSeen";
 type SortDir = "asc" | "desc";
+
+function ratingLabel(rating: ProcessRating): string {
+  switch (rating) {
+    case "verified":
+      return "VERIFIED";
+    case "malicious":
+      return "MALICIOUS";
+    case "suspicious":
+      return "SUSPICIOUS";
+    case "system":
+      return "SYSTEM";
+    default:
+      return "UNVERIFIED";
+  }
+}
+
+function ratingTokenClass(rating: ProcessRating): string {
+  switch (rating) {
+    case "verified":
+      return "token-safe";
+    case "malicious":
+      return "token-untrusted";
+    case "suspicious":
+      return "token-suspicious";
+    default:
+      return "token-unknown";
+  }
+}
+
+function signatureLabel(sec: ProcessSecuritySummary): string {
+  switch (sec.signature_status) {
+    case "trusted":
+      return sec.signer ? `Trusted (${sec.signer})` : "Trusted Authenticode";
+    case "catalog_trusted":
+      return sec.signer ? `Windows Catalog (${sec.signer})` : "Windows Catalog";
+    case "untrusted":
+      return sec.signer ? `Untrusted (${sec.signer})` : "Untrusted Signature";
+    case "unsigned":
+      return "Unsigned";
+    case "pending":
+      return "Checking locally...";
+    default:
+      return "Unavailable (System/Protected)";
+  }
+}
+
+function providerStatusLabel(status: HashProviderResult["status"]): string {
+  switch (status) {
+    case "malicious":
+      return "MALICIOUS";
+    case "suspicious":
+      return "SUSPICIOUS";
+    case "known_good":
+      return "KNOWN GOOD";
+    case "not_found":
+      return "NOT FOUND";
+    case "rate_limited":
+      return "RATE LIMIT";
+    case "skipped":
+      return "SKIPPED";
+    default:
+      return "ERROR";
+  }
+}
+
+function providerStatusClass(status: HashProviderResult["status"]): string {
+  switch (status) {
+    case "malicious":
+      return "token-untrusted";
+    case "suspicious":
+    case "rate_limited":
+    case "error":
+      return "token-suspicious";
+    case "known_good":
+      return "token-safe";
+    default:
+      return "token-unknown";
+  }
+}
+
+function isRiskyProcess(proc: ProcessTrafficInfo): boolean {
+  const sec = proc.security;
+  if (!sec) return false;
+  if (sec.rating === "malicious" || sec.rating === "suspicious") return true;
+  if (sec.rating === "unverified") {
+    return (
+      sec.suspicious_path ||
+      sec.reasons.some((r) => r.severity === "warning" || r.severity === "high" || r.severity === "critical")
+    );
+  }
+  return false;
+}
 
 const WINDOW_OPTIONS: { secs: TrafficWindow; label: string }[] = [
   { secs: 60, label: "1m" },
@@ -152,14 +255,24 @@ function formatProcessTooltip(
   windowSecs: TrafficWindow
 ): { title: string; body: string; note: string } {
   const winLbl = windowLabel(windowSecs);
+  const secLine = proc.security
+    ? `SECURITY: ${ratingLabel(proc.security.rating)} (score ${proc.security.score}/100 · ${signatureLabel(proc.security)})`
+    : null;
+  const parentLine = proc.parent_name
+    ? `PARENT: ${proc.parent_name}${proc.parent_pid ? ` (PID ${proc.parent_pid})` : ""}`
+    : null;
   const body = [
     `STATUS: ${proc.alive ? "RUNNING" : "EXITED"}`,
+    secLine,
+    parentLine,
     `PATH: ${proc.exe_path ?? "System / protected image"}`,
     `5M TOTAL: ${formatBytes(proc.total_5m_bytes)} (IN ${formatBytes(proc.total_5m_rx_bytes)} / OUT ${formatBytes(proc.total_5m_tx_bytes)})`,
     `LIVE: IN ${formatRate(proc.current_rx_bps)} · OUT ${formatRate(proc.current_tx_bps)}`,
     `PEAK (${winLbl}): IN ${formatRate(proc.peak_rx_bps)} · OUT ${formatRate(proc.peak_tx_bps)}`,
     `SOCKETS: TCP ${proc.tcp_count} (EST ${proc.established_count}, LSN ${proc.listen_count}) · UDP ${proc.udp_count}`,
-  ].join("\n");
+  ]
+    .filter((line): line is string => Boolean(line))
+    .join("\n");
 
   const remotes: string[] = [];
   const seen = new Set<string>();
@@ -602,8 +715,20 @@ export function ProcessTrafficView({
   const [socketSortBy, setSocketSortBy] = useState<SocketSortKey>("lastSeen");
   const [socketSortDir, setSocketSortDir] = useState<SortDir>("desc");
   const [selectedPid, setSelectedPid] = useState<number | null>(null);
+  const [hashCacheByPid, setHashCacheByPid] = useState<
+    Record<number, ProcessHashCheckResult | null>
+  >({});
+  const [hashCheckLoading, setHashCheckLoading] = useState(false);
+  const [hashCheckError, setHashCheckError] = useState<string | null>(null);
+  const [copiedSha256, setCopiedSha256] = useState(false);
+  const [showKeyConfig, setShowKeyConfig] = useState(false);
+  const [keyStatus, setKeyStatus] = useState<ThreatIntelKeyStatus | null>(null);
+  const [vtKeyInput, setVtKeyInput] = useState("");
+  const [mbKeyInput, setMbKeyInput] = useState("");
+  const [keySaveMsg, setKeySaveMsg] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Map<number, HTMLTableRowElement>>(new Map());
+  const { openUrlPrompt } = useUrlOpener();
 
   const lanByIp = useMemo(() => {
     const map = new Map<string, DeviceInfo>();
@@ -654,12 +779,17 @@ export function ProcessTrafficView({
       }
       if (filter === "established" && p.established_count === 0) return false;
       if (filter === "listening" && p.listen_count === 0) return false;
+      if (filter === "risky" && !isRiskyProcess(p)) return false;
 
       if (!q) return true;
       const hay = [
         String(p.pid),
         p.name,
         p.exe_path ?? "",
+        p.parent_name ?? "",
+        p.security?.rating ?? "",
+        p.security?.signer ?? "",
+        p.security?.signature_status ?? "",
         ...p.connections.map(
           (c) =>
             `${c.protocol} ${c.local_addr}:${c.local_port} ${c.remote_addr ?? ""}:${c.remote_port ?? ""} ${c.remote_hostname ?? ""} ${c.state}`
@@ -672,6 +802,15 @@ export function ProcessTrafficView({
 
     const dir = sortDir === "asc" ? 1 : -1;
     list.sort((a, b) => {
+      if (sortBy === "risk") {
+        const ra = a.security?.score ?? 0;
+        const rb = b.security?.score ?? 0;
+        return (
+          (ra - rb) * dir ||
+          b.total_5m_bytes - a.total_5m_bytes ||
+          a.pid - b.pid
+        );
+      }
       if (sortBy === "live") {
         const la = a.current_rx_bps + a.current_tx_bps;
         const lb = b.current_rx_bps + b.current_tx_bps;
@@ -717,11 +856,81 @@ export function ProcessTrafficView({
   }, [filteredProcs, selectedPid]);
 
   useEffect(() => {
+    getThreatIntelKeyStatus()
+      .then((s) => setKeyStatus(s))
+      .catch(() => {});
+  }, []);
+
+  const selectedPidVal = selectedProc?.pid ?? null;
+
+  useEffect(() => {
+    setHashCheckError(null);
+    setCopiedSha256(false);
+    if (selectedPidVal === null) return;
+    let cancelled = false;
+    getProcessHashCache(selectedPidVal)
+      .then((cached) => {
+        if (!cancelled) {
+          setHashCacheByPid((prev) => ({ ...prev, [selectedPidVal]: cached }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPidVal]);
+
+  const handleCheckHashOnline = async (forceRefresh = false) => {
+    if (!selectedProc) return;
+    const pid = selectedProc.pid;
+    setHashCheckLoading(true);
+    setHashCheckError(null);
+    try {
+      const res = await checkProcessHash(pid, forceRefresh);
+      setHashCacheByPid((prev) => ({ ...prev, [pid]: res }));
+    } catch (err) {
+      setHashCheckError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setHashCheckLoading(false);
+    }
+  };
+
+  const handleCopySha256 = async (sha: string) => {
+    try {
+      await navigator.clipboard.writeText(sha);
+      setCopiedSha256(true);
+      window.setTimeout(() => setCopiedSha256(false), 1800);
+    } catch {
+      setHashCheckError("Clipboard copy failed");
+    }
+  };
+
+  const handleSaveKeys = async (clear = false) => {
+    setKeySaveMsg(null);
+    try {
+      const payload = clear
+        ? { virustotal_api_key: "", malwarebazaar_auth_key: "" }
+        : {
+            virustotal_api_key: vtKeyInput.trim() ? vtKeyInput.trim() : null,
+            malwarebazaar_auth_key: mbKeyInput.trim() ? mbKeyInput.trim() : null,
+          };
+      const status = await saveThreatIntelKeys(payload);
+      setKeyStatus(status);
+      setVtKeyInput("");
+      setMbKeyInput("");
+      setKeySaveMsg(clear ? "Keys cleared from local storage." : "Keys saved locally.");
+    } catch (err) {
+      setKeySaveMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  useEffect(() => {
     const procFilterByKey: Record<string, ProcFilterKey> = {
       "1": "all",
       "2": "active",
       "3": "established",
       "4": "listening",
+      "5": "risky",
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -910,6 +1119,7 @@ export function ProcessTrafficView({
                   ["active", "IO>0", FIELD_EXPLANATIONS.procFilterActive],
                   ["established", "ESTAB", FIELD_EXPLANATIONS.procFilterEstab],
                   ["listening", "LISTEN", FIELD_EXPLANATIONS.procFilterListen],
+                  ["risky", "RISKY", FIELD_EXPLANATIONS.procFilterRisky],
                 ] as [ProcFilterKey, string, typeof FIELD_EXPLANATIONS.procFilterAll][]
               ).map(([f, label, tip]) => (
                 <TuiTooltip key={f} {...tip}>
@@ -964,15 +1174,26 @@ export function ProcessTrafficView({
                 <tr>
                   <th className="cursor-cell" aria-label="Cursor" />
                   <th>
-                    <TuiTooltip {...FIELD_EXPLANATIONS.procColProcess}>
-                      <button
-                        type="button"
-                        className={`th-sort-btn ${sortBy === "name" ? "active" : ""}`}
-                        onClick={() => handleSortClick("name")}
-                      >
-                        PROCESS / PID{sortArrow("name")}
-                      </button>
-                    </TuiTooltip>
+                    <div className="proc-th-split">
+                      <TuiTooltip {...FIELD_EXPLANATIONS.procColProcess}>
+                        <button
+                          type="button"
+                          className={`th-sort-btn ${sortBy === "name" ? "active" : ""}`}
+                          onClick={() => handleSortClick("name")}
+                        >
+                          PROCESS / PID{sortArrow("name")}
+                        </button>
+                      </TuiTooltip>
+                      <TuiTooltip {...FIELD_EXPLANATIONS.procColRisk}>
+                        <button
+                          type="button"
+                          className={`th-sort-btn ${sortBy === "risk" ? "active" : ""}`}
+                          onClick={() => handleSortClick("risk")}
+                        >
+                          RISK{sortArrow("risk")}
+                        </button>
+                      </TuiTooltip>
+                    </div>
                   </th>
                   <th className="text-right">
                     <TuiTooltip {...FIELD_EXPLANATIONS.procCol5m}>
@@ -1049,6 +1270,17 @@ export function ProcessTrafficView({
                                 {proc.name}
                               </span>
                               <span className="tag">PID:{proc.pid}</span>
+                              {proc.security && (
+                                <span
+                                  className={`proc-sec-pill ${ratingTokenClass(proc.security.rating)}`}
+                                >
+                                  {proc.security.signature_status === "unsigned" &&
+                                  proc.security.rating === "unverified"
+                                    ? "UNSIGNED"
+                                    : ratingLabel(proc.security.rating)}
+                                  {proc.security.score > 0 ? `:${proc.security.score}` : ""}
+                                </span>
+                              )}
                               {!proc.alive && <span className="tag tag-warn">EXITED</span>}
                             </div>
                             <div className="device-subline proc-path-line">
@@ -1204,6 +1436,215 @@ export function ProcessTrafficView({
                 </span>
               </div>
             </div>
+
+            {(() => {
+              const hashResult = hashCacheByPid[selectedProc.pid] ?? null;
+              const sec = hashResult?.security ?? selectedProc.security ?? null;
+              const canHashOnline = Boolean(selectedProc.exe_path);
+              return (
+                <div className="section-card proc-sec-card">
+                  <div className="section-title">
+                    <TuiTooltip {...FIELD_EXPLANATIONS.procSecurityCard}>
+                      <span>PROCESS SECURITY &amp; HASH CHECK</span>
+                    </TuiTooltip>
+                    <div className="proc-sec-actions">
+                      {sec && (
+                        <span className={`trust-token ${ratingTokenClass(sec.rating)}`}>
+                          [{ratingLabel(sec.rating)} · {sec.score}/100]
+                        </span>
+                      )}
+                      <TuiTooltip {...FIELD_EXPLANATIONS.procThreatKeys}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => setShowKeyConfig((v) => !v)}
+                        >
+                          {showKeyConfig ? "[HIDE KEYS]" : "[API KEYS]"}
+                        </button>
+                      </TuiTooltip>
+                      <TuiTooltip {...FIELD_EXPLANATIONS.procCheckHash}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-accent"
+                          disabled={!canHashOnline || hashCheckLoading}
+                          onClick={() => handleCheckHashOnline(Boolean(hashResult))}
+                        >
+                          {hashCheckLoading
+                            ? "[CHECKING...]"
+                            : hashResult
+                              ? "[RE-CHECK HASH]"
+                              : "[CHECK HASH ONLINE]"}
+                        </button>
+                      </TuiTooltip>
+                    </div>
+                  </div>
+
+                  <div className="proc-sec-privacy-note">
+                    {sec?.online_checked || hashResult
+                      ? "Online SHA-256 check completed for this binary (binary file never uploaded)."
+                      : "Offline checks only — no hash or executable data leaves this PC until you click [CHECK HASH ONLINE]."}
+                  </div>
+
+                  {showKeyConfig && (
+                    <div className="proc-keys-drawer">
+                      <div className="proc-keys-status muted">
+                        VirusTotal:{" "}
+                        <span className={keyStatus?.has_virustotal_key ? "proc-state-est" : ""}>
+                          {keyStatus?.has_virustotal_key ? "CONFIGURED" : "NOT SET"}
+                        </span>
+                        {" · "}
+                        MalwareBazaar:{" "}
+                        <span className={keyStatus?.has_malwarebazaar_key ? "proc-state-est" : ""}>
+                          {keyStatus?.has_malwarebazaar_key ? "CONFIGURED" : "NOT SET"}
+                        </span>
+                        {" (Cymru MHR & CIRCL work without keys)"}
+                      </div>
+                      <div className="proc-keys-grid">
+                        <input
+                          type="password"
+                          className="grep-input proc-key-input"
+                          value={vtKeyInput}
+                          onChange={(e) => setVtKeyInput(e.target.value)}
+                          placeholder="Optional VirusTotal v3 API key (4 req/min)"
+                          autoComplete="off"
+                        />
+                        <input
+                          type="password"
+                          className="grep-input proc-key-input"
+                          value={mbKeyInput}
+                          onChange={(e) => setMbKeyInput(e.target.value)}
+                          placeholder="Optional MalwareBazaar Auth-Key"
+                          autoComplete="off"
+                        />
+                        <div className="proc-keys-btns">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-accent"
+                            onClick={() => handleSaveKeys(false)}
+                          >
+                            [SAVE KEYS]
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => handleSaveKeys(true)}
+                          >
+                            [CLEAR ALL]
+                          </button>
+                        </div>
+                      </div>
+                      {keySaveMsg && <div className="muted proc-key-msg">{keySaveMsg}</div>}
+                    </div>
+                  )}
+
+                  {sec && (
+                    <div className="kv-grid" style={{ marginTop: 6 }}>
+                      <span className="kv-key">SIGNATURE</span>
+                      <span className="kv-val">{signatureLabel(sec)}</span>
+                      <span className="kv-key">PARENT PROC</span>
+                      <span className="kv-val">
+                        {selectedProc.parent_name
+                          ? `${selectedProc.parent_name} (PID ${selectedProc.parent_pid ?? "?"})`
+                          : selectedProc.parent_pid
+                            ? `PID ${selectedProc.parent_pid} (exited)`
+                            : "—"}
+                      </span>
+                      <span className="kv-key">HEURISTICS</span>
+                      <span className="kv-val proc-sec-flags">
+                        <span className={`tag ${sec.is_lotl_binary ? "tag-accent" : ""}`}>
+                          LOTL: {sec.is_lotl_binary ? "YES" : "NO"}
+                        </span>
+                        <span className={`tag ${sec.suspicious_path ? "tag-warn" : ""}`}>
+                          PATH: {sec.suspicious_path ? "SUSPICIOUS" : "NORMAL"}
+                        </span>
+                        {sec.masquerading && (
+                          <span className="trust-token token-untrusted">[MASQUERADING]</span>
+                        )}
+                      </span>
+                    </div>
+                  )}
+
+                  {sec && sec.reasons.length > 0 && (
+                    <div className="proc-sec-reasons">
+                      {sec.reasons.map((reason, idx) => (
+                        <div key={`${reason.code}-${idx}`} className="proc-sec-reason-row">
+                          <span
+                            className={`proc-sec-sev proc-sec-sev-${reason.severity}`}
+                          >
+                            [{reason.severity.toUpperCase()}]
+                          </span>
+                          <span className="proc-sec-reason-text">
+                            <strong>{reason.title}:</strong> {reason.detail}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {hashCheckError && (
+                    <div className="proc-status-banner proc-status-warn" style={{ marginTop: 6 }}>
+                      [!] HASH CHECK ERROR — {hashCheckError}
+                    </div>
+                  )}
+
+                  {hashResult && (
+                    <div className="proc-hash-results">
+                      <div className="proc-hash-sha-row">
+                        <span className="kv-key">SHA-256</span>
+                        <code className="proc-sha-code" title={hashResult.sha256}>
+                          {hashResult.sha256}
+                        </code>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => handleCopySha256(hashResult.sha256)}
+                        >
+                          {copiedSha256 ? "[COPIED]" : "[COPY]"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() =>
+                            openUrlPrompt(
+                              `https://www.virustotal.com/gui/file/${hashResult.sha256}`,
+                              `VIRUSTOTAL · ${hashResult.name}`
+                            )
+                          }
+                        >
+                          [VT WEB]
+                        </button>
+                      </div>
+
+                      <div className="proc-provider-list">
+                        {hashResult.providers.map((prov) => (
+                          <div key={prov.provider} className="proc-provider-row">
+                            <div className="proc-provider-head">
+                              <span className="mono-strong">{prov.display_name}</span>
+                              <span className={`proc-sec-pill ${providerStatusClass(prov.status)}`}>
+                                {providerStatusLabel(prov.status)}
+                              </span>
+                            </div>
+                            <div className="proc-provider-summary">
+                              {prov.summary}
+                              {prov.detail && <span className="muted"> · {prov.detail}</span>}
+                            </div>
+                            {prov.tags.length > 0 && (
+                              <div className="proc-provider-tags">
+                                {prov.tags.map((t) => (
+                                  <span key={t} className="tag">
+                                    {t}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="section-card proc-sockets-card">
               <div className="section-title">

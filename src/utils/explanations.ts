@@ -946,6 +946,28 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     title: "FILTER :: LISTENING PORTS [4]",
     body: "Show only processes holding at least one TCP LISTEN server socket waiting for incoming connections.",
   },
+  procFilterRisky: {
+    title: "FILTER :: SECURITY WATCH / RISKY [5]",
+    body: "Show processes rated Malicious or Suspicious, or Unverified processes communicating with external hosts or carrying offline warning flags.",
+  },
+  procColRisk: {
+    title: "LOCAL BINARY RISK RATING",
+    body: "Offline risk assessment combining Authenticode/Catalog verification, path hygiene, masquerading detection, and Living-off-the-Land + parent-process checks.",
+    note: "Zero network requests happen until you click [CHECK HASH ONLINE] inside PROC_INSPECTOR.",
+  },
+  procSecurityCard: {
+    title: "PROCESS SECURITY & HASH CHECK",
+    body: "Evaluates executable trust offline via WinVerifyTrust (embedded & Windows Security Catalog), parent-process lineage, and drop-path heuristics.",
+    note: "No file or SHA-256 hash leaves this PC unless you explicitly click Check Hash Online.",
+  },
+  procCheckHash: {
+    title: "ONLINE SHA-256 REPUTATION LOOKUP",
+    body: "Computes the local SHA-256 digest of the executable and queries only the hash (never the file) against Team Cymru MHR, CIRCL Hashlookup, and optional VirusTotal / MalwareBazaar keys.",
+  },
+  procThreatKeys: {
+    title: "OPTIONAL THREAT-INTEL API KEYS",
+    body: "Team Cymru MHR and CIRCL Hashlookup work free without keys. Optionally supply your own free VirusTotal v3 API key (4 req/min) or MalwareBazaar Auth-Key, stored locally in %APPDATA%.",
+  },
   deepInvestigate: {
     title: "DEEP HOST INVESTIGATION",
     body: "Runs a full 65,535 TCP port sweep on this single host, probes SNMP v2c (UDP 161), WS-Discovery/ONVIF (UDP 3702), SMB2 Negotiate (TCP 445), deep HTTP headers/cookies/Shodan-style favicon MMH3 & SHA-256 hashes, ICMP/PTR/NetBIOS, and queries online MAC registry, DuckDuckGo, Wikipedia & Wikidata to rank likely device types.",

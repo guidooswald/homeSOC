@@ -29,7 +29,7 @@ HomeSOC is a fast, native Windows 11 desktop utility that gives you clear visibi
 Key Features:
 • LAN Host Discovery & Trust Tracking: Scan your local subnet using ARP, ICMP, NetBIOS, mDNS, SSDP/UPnP, and DHCP fingerprinting to identify devices, vendors, hostnames, and open ports. Mark hosts as Safe, Unknown, Suspicious, or Untrusted, and keep persistent inventory notes.
 • Deep Device Investigation: Inspect individual hosts with HTTP/TLS metadata, SNMP, SMB2, WS-Discovery, and privacy-conscious 24-bit OUI vendor lookup.
-• Real-Time Per-Process Traffic & Sockets: Monitor live network throughput and historical traffic graphs per Windows process via ETW, inspect open and recently closed (30-minute) TCP/UDP sockets with accumulated byte counters, filter by ALL_IP / NO_LOC / NO_LAN, and search/sort connections instantly.
+• Real-Time Per-Process Traffic, Sockets & Security Checks: Monitor live network throughput and historical traffic graphs per Windows process via ETW, evaluate offline Authenticode/Catalog signatures and heuristic risk scores (plus click-only SHA-256 reputation lookups against Team Cymru MHR, CIRCL Hashlookup, and optional VirusTotal/MalwareBazaar keys), inspect open and recently closed (30-minute) TCP/UDP sockets with accumulated byte counters, filter by ALL_IP / NO_LOC / NO_LAN / RISKY, and search/sort connections instantly.
 • Live System Telemetry: Track overall network traffic (2/3 dock) alongside real-time host CPU utilization (1/3 dock).
 • Wi-Fi Spectrum Analyzer: View 2.4 GHz, 5 GHz, and 6 GHz channel utilization, overlap warnings, DFS radar markers, and clear-channel recommendations.
 • Backup & Restore: Export and import your device inventory and scan snapshots as JSON using the native Windows Save As dialog.
@@ -55,7 +55,7 @@ HomeSOC ist ein schnelles, natives Windows-11-Werkzeug für volle Transparenz in
 Hauptfunktionen:
 • LAN-Geräteerkennung & Vertrauensverwaltung: Scanne dein lokales Subnetz per ARP, ICMP, NetBIOS, mDNS, SSDP/UPnP und DHCP-Fingerprinting, um Geräte, Hersteller, Hostnamen und offene Ports zu erkennen. Bewerte Geräte als Sicher, Unbekannt, Verdächtig oder Nicht vertrauenswürdig und speichere eigene Notizen.
 • Tiefenanalyse einzelner Geräte: Prüfe HTTP-/TLS-Metadaten, SNMP, SMB2, WS-Discovery sowie datenschutzfreundliche 24-Bit-OUI-Herstellerabfragen.
-• Live-Prozess-Traffic & Sockets: Überwache Bandbreite und Verlaufsdiagramme pro Windows-Prozess via ETW, inspiziere offene und kürzlich geschlossene (30 Min.) TCP/UDP-Sockets samt kumulierten Byte-Zählern, filtere nach ALL_IP / NO_LOC / NO_LAN und durchsuche/sortiere Verbindungen direkt.
+• Live-Prozess-Traffic, Sockets & Sicherheitsprüfung: Überwache Bandbreite und Verlaufsdiagramme pro Windows-Prozess via ETW, prüfe Authenticode-/Katalog-Signaturen sowie Heuristiken komplett offline (mit optionalem Klick-basiertem SHA-256-Abgleich über Team Cymru MHR, CIRCL Hashlookup sowie optionales VirusTotal/MalwareBazaar), inspiziere offene und kürzlich geschlossene (30 Min.) TCP/UDP-Sockets samt kumulierten Byte-Zählern, filtere nach ALL_IP / NO_LOC / NO_LAN / RISKY und durchsuche/sortiere Verbindungen direkt.
 • System-Telemetrie: Gesamtnetzwerkverkehr und Host-CPU-Auslastung übersichtlich nebeneinander im unteren Dock.
 • WLAN-Spektrumanalyse: Visualisiere 2,4-GHz-, 5-GHz- und 6-GHz-Kanäle, Überlappungen, DFS-Radarkanäle und Kanalempfehlungen.
 • Backup & Wiederherstellung: Exportiere und importiere Geräteinventar und Scans als JSON über den nativen Windows-Speichern-Dialog.
@@ -81,7 +81,7 @@ HomeSOC es una utilidad nativa y rápida para Windows 11 que ofrece visibilidad 
 Características principales:
 • Descubrimiento de hosts LAN y confianza: Escanea tu subred local mediante ARP, ICMP, NetBIOS, mDNS, SSDP/UPnP y huellas DHCP para identificar dispositivos, fabricantes, nombres de host y puertos abiertos. Clasifica equipos como Seguros, Desconocidos, Sospechosos o No confiables con notas persistentes.
 • Investigación profunda de dispositivos: Inspecciona metadatos HTTP/TLS, SNMP, SMB2, WS-Discovery y búsqueda de fabricante por prefijo OUI de 24 bits respetuosa con la privacidad.
-• Tráfico por proceso y sockets en tiempo real: Supervisa el tráfico y los gráficos históricos por proceso de Windows mediante ETW, revisa sockets TCP/UDP abiertos y cerrados recientemente (30 min) con contadores acumulados, filtra por ALL_IP / NO_LOC / NO_LAN y busca/ordena conexiones al instante.
+• Tráfico por proceso, sockets y verificación de seguridad en tiempo real: Supervisa el tráfico y los gráficos históricos por proceso de Windows mediante ETW, evalúa firmas Authenticode/catálogo y heurísticas de riesgo sin conexión (más consulta SHA-256 opcional solo al hacer clic en Team Cymru MHR, CIRCL Hashlookup y claves opcionales de VirusTotal/MalwareBazaar), revisa sockets TCP/UDP abiertos y cerrados recientemente (30 min) con contadores acumulados, filtra por ALL_IP / NO_LOC / NO_LAN / RISKY y busca/ordena conexiones al instante.
 • Telemetría del sistema: Tráfico de red global y uso de CPU en tiempo real en el panel inferior.
 • Analizador de espectro Wi-Fi: Visualiza canales de 2,4 GHz, 5 GHz y 6 GHz, solapamientos, canales DFS y recomendaciones de canal óptimo.
 • Copia de seguridad y restauración: Exporta e importa tu inventario y escaneos en formato JSON mediante el diálogo nativo de Windows.
@@ -107,7 +107,7 @@ HomeSOC est un utilitaire Windows 11 natif et rapide qui offre une visibilité c
 Fonctionnalités clés :
 • Découverte LAN & gestion de confiance : Analysez votre sous-réseau via ARP, ICMP, NetBIOS, mDNS, SSDP/UPnP et empreintes DHCP pour identifier les appareils, fabricants, noms d'hôte et ports ouverts. Classez les hôtes en Sûr, Inconnu, Suspect ou Non fiable avec des notes persistantes.
 • Investigation approfondie : Inspectez les métadonnées HTTP/TLS, SNMP, SMB2, WS-Discovery et la recherche constructeur par préfixe OUI 24 bits respectueuse de la vie privée.
-• Trafic par processus et sockets en temps réel : Suivez le débit et l'historique par processus Windows via ETW, inspectez les sockets TCP/UDP ouverts et récemment fermés (30 min) avec compteurs cumulés, filtrez par ALL_IP / NO_LOC / NO_LAN et recherchez/triez les connexions instantanément.
+• Trafic par processus, sockets et contrôle de sécurité en temps réel : Suivez le débit et l'historique par processus Windows via ETW, évaluez hors ligne les signatures Authenticode/catalogue et les heuristiques de risque (avec vérification SHA-256 sur clic uniquement via Team Cymru MHR, CIRCL Hashlookup et clés VirusTotal/MalwareBazaar optionnelles), inspectez les sockets TCP/UDP ouverts et récemment fermés (30 min) avec compteurs cumulés, filtrez par ALL_IP / NO_LOC / NO_LAN / RISKY et recherchez/triez les connexions instantanément.
 • Télémétrie système : Trafic réseau global et utilisation CPU en direct dans la barre inférieure.
 • Analyseur de spectre Wi-Fi : Visualisez les canaux 2,4 GHz, 5 GHz et 6 GHz, les chevauchements, les canaux radar DFS et les recommandations de canal.
 • Sauvegarde et restauration : Exportez et importez votre inventaire et vos scans au format JSON via la boîte de dialogue native Windows.

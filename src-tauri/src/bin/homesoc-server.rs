@@ -24,9 +24,11 @@ use homesoc_lib::investigator;
 use homesoc_lib::models::{
     DeepInvestigationProgress, DeepInvestigationRequest, DeepInvestigationResult,
     DeviceMetaUpdate, ImportInventoryResult, InstalledBrowser, InventoryInfo, NetworkInterface,
-    ProcessTrafficSnapshot, ScanProgress, ScanRequest, ScanResult, StoredDeviceRecord,
-    TrafficSnapshot, WifiScanSnapshot,
+    ProcessHashCheckResult, ProcessTrafficSnapshot, ScanProgress, ScanRequest, ScanResult,
+    StoredDeviceRecord, ThreatIntelKeyStatus, ThreatIntelKeysUpdate, TrafficSnapshot,
+    WifiScanSnapshot,
 };
+use homesoc_lib::process_security::ProcessSecurityEngine;
 use homesoc_lib::wifi;
 use homesoc_lib::process_traffic::{
     start_process_traffic_monitor, ProcessTrafficMonitor, TrafficFilterMode,
@@ -43,6 +45,7 @@ struct WebState {
     investigate_progress_tx: broadcast::Sender<DeepInvestigationProgress>,
     traffic: Arc<TrafficMonitor>,
     process_traffic: Arc<ProcessTrafficMonitor>,
+    process_security: Arc<ProcessSecurityEngine>,
     dhcp_monitor: Arc<DhcpMonitor>,
 }
 
@@ -283,6 +286,82 @@ async fn get_process_traffic_handler(
 }
 
 #[derive(Deserialize)]
+struct HashCheckBody {
+    pid: u32,
+    #[serde(default)]
+    force_refresh: bool,
+}
+
+async fn check_process_hash_handler(
+    State(state): State<Arc<WebState>>,
+    Json(body): Json<HashCheckBody>,
+) -> Result<Json<ProcessHashCheckResult>, ApiError> {
+    let (name, exe_opt, parent_pid, parent_name, has_external) = state
+        .process_traffic
+        .resolve_process_for_security(body.pid)
+        .ok_or_else(|| {
+            ApiError::bad_request(format!("Process PID {} is not currently tracked", body.pid))
+        })?;
+    let exe_path = exe_opt.ok_or_else(|| {
+        ApiError::bad_request(format!(
+            "Executable path unavailable for '{name}' (PID {}) — protected/kernel image cannot be hashed.",
+            body.pid
+        ))
+    })?;
+    let res = state
+        .process_security
+        .check_process_hash(
+            body.pid,
+            name,
+            exe_path,
+            parent_pid,
+            parent_name,
+            has_external,
+            body.force_refresh,
+        )
+        .await
+        .map_err(ApiError::bad_request)?;
+    Ok(Json(res))
+}
+
+#[derive(Deserialize)]
+struct HashCacheQuery {
+    pid: u32,
+}
+
+async fn get_process_hash_cache_handler(
+    State(state): State<Arc<WebState>>,
+    Query(query): Query<HashCacheQuery>,
+) -> Json<Option<ProcessHashCheckResult>> {
+    let exe_opt = state
+        .process_traffic
+        .resolve_process_for_security(query.pid)
+        .and_then(|(_, exe, _, _, _)| exe);
+    Json(
+        state
+            .process_security
+            .get_cached_hash_check(query.pid, exe_opt.as_deref()),
+    )
+}
+
+async fn get_threat_intel_keys_handler(
+    State(state): State<Arc<WebState>>,
+) -> Json<ThreatIntelKeyStatus> {
+    Json(state.process_security.get_key_status())
+}
+
+async fn save_threat_intel_keys_handler(
+    State(state): State<Arc<WebState>>,
+    Json(update): Json<ThreatIntelKeysUpdate>,
+) -> Result<Json<ThreatIntelKeyStatus>, ApiError> {
+    let status = state
+        .process_security
+        .save_keys(update)
+        .map_err(ApiError::bad_request)?;
+    Ok(Json(status))
+}
+
+#[derive(Deserialize)]
 struct WifiScanQuery {
     active: Option<String>,
     wait_ms: Option<u64>,
@@ -390,7 +469,9 @@ async fn main() {
     let (investigate_progress_tx, _) = broadcast::channel::<DeepInvestigationProgress>(256);
     let traffic = Arc::new(TrafficMonitor::new());
     start_background_sampler(traffic.clone());
-    let process_traffic = Arc::new(ProcessTrafficMonitor::new());
+    let process_security = Arc::new(ProcessSecurityEngine::new(data_dir.clone()));
+    let process_traffic =
+        Arc::new(ProcessTrafficMonitor::with_security(process_security.clone()));
     let _etw_guard = start_process_traffic_monitor(process_traffic.clone());
     let dhcp_monitor = DhcpMonitor::load_from_dir(data_dir.clone());
     start_dhcp_listener(dhcp_monitor.clone());
@@ -403,6 +484,7 @@ async fn main() {
         investigate_progress_tx,
         traffic,
         process_traffic: process_traffic.clone(),
+        process_security,
         dhcp_monitor,
     });
 
@@ -422,6 +504,12 @@ async fn main() {
         )
         .route("/api/traffic", get(get_traffic_handler))
         .route("/api/processes/traffic", get(get_process_traffic_handler))
+        .route("/api/processes/hash-check", post(check_process_hash_handler))
+        .route("/api/processes/hash-cache", get(get_process_hash_cache_handler))
+        .route(
+            "/api/settings/threat-intel-keys",
+            get(get_threat_intel_keys_handler).post(save_threat_intel_keys_handler),
+        )
         .route("/api/wifi/scan", get(scan_wifi_handler))
         .route("/api/browsers", get(list_browsers_handler))
         .route("/api/open-url", post(open_url_handler))

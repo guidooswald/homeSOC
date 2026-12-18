@@ -3,6 +3,7 @@ pub mod dhcp_sniffer;
 pub mod investigator;
 pub mod models;
 pub mod port_intel;
+pub mod process_security;
 pub mod process_traffic;
 pub mod scanner;
 pub mod store;
@@ -22,9 +23,11 @@ use crate::browser::{detect_installed_browsers, open_url_in_browser as launch_br
 use crate::dhcp_sniffer::{start_dhcp_listener, DhcpMonitor};
 use crate::models::{
     DeepInvestigationRequest, DeepInvestigationResult, DeviceMetaUpdate, ImportInventoryResult,
-    InstalledBrowser, InventoryInfo, NetworkInterface, ProcessTrafficSnapshot, ScanRequest,
-    ScanResult, StoredDeviceRecord, TrafficSnapshot, WifiScanSnapshot,
+    InstalledBrowser, InventoryInfo, NetworkInterface, ProcessHashCheckResult,
+    ProcessTrafficSnapshot, ScanRequest, ScanResult, StoredDeviceRecord, ThreatIntelKeyStatus,
+    ThreatIntelKeysUpdate, TrafficSnapshot, WifiScanSnapshot,
 };
+use crate::process_security::ProcessSecurityEngine;
 use crate::process_traffic::{
     start_process_traffic_monitor, ProcessTrafficGuard, ProcessTrafficMonitor, TrafficFilterMode,
 };
@@ -37,6 +40,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub traffic: Arc<TrafficMonitor>,
     pub process_traffic: Arc<ProcessTrafficMonitor>,
+    pub process_security: Arc<ProcessSecurityEngine>,
     pub dhcp_monitor: Arc<DhcpMonitor>,
     pub _process_traffic_guard: ProcessTrafficGuard,
 }
@@ -164,6 +168,62 @@ async fn get_process_traffic(
 ) -> Result<ProcessTrafficSnapshot, String> {
     let mode = TrafficFilterMode::from_str_opt(traffic_filter.as_deref(), exclude_local);
     Ok(state.process_traffic.snapshot(window_secs, mode))
+}
+
+#[tauri::command]
+async fn check_process_hash(
+    state: State<'_, AppState>,
+    pid: u32,
+    force_refresh: Option<bool>,
+) -> Result<ProcessHashCheckResult, String> {
+    let (name, exe_opt, parent_pid, parent_name, has_external) = state
+        .process_traffic
+        .resolve_process_for_security(pid)
+        .ok_or_else(|| format!("Process PID {pid} is not currently tracked"))?;
+    let exe_path = exe_opt.ok_or_else(|| {
+        format!("Executable path unavailable for '{name}' (PID {pid}) — protected/kernel image cannot be hashed.")
+    })?;
+    state
+        .process_security
+        .check_process_hash(
+            pid,
+            name,
+            exe_path,
+            parent_pid,
+            parent_name,
+            has_external,
+            force_refresh.unwrap_or(false),
+        )
+        .await
+}
+
+#[tauri::command]
+async fn get_process_hash_cache(
+    state: State<'_, AppState>,
+    pid: u32,
+) -> Result<Option<ProcessHashCheckResult>, String> {
+    let exe_opt = state
+        .process_traffic
+        .resolve_process_for_security(pid)
+        .and_then(|(_, exe, _, _, _)| exe);
+    Ok(state
+        .process_security
+        .get_cached_hash_check(pid, exe_opt.as_deref()))
+}
+
+#[tauri::command]
+async fn get_threat_intel_key_status(
+    state: State<'_, AppState>,
+) -> Result<ThreatIntelKeyStatus, String> {
+    Ok(state.process_security.get_key_status())
+}
+
+#[tauri::command]
+async fn save_threat_intel_keys(
+    state: State<'_, AppState>,
+    update: ThreatIntelKeysUpdate,
+) -> Result<ThreatIntelKeyStatus, String> {
+    state.process_security.save_keys(update)
 }
 
 #[tauri::command]
@@ -446,7 +506,9 @@ pub fn run() {
             let _rt_guard = rt_handle.inner().enter();
             let traffic = Arc::new(TrafficMonitor::new());
             start_background_sampler(traffic.clone());
-            let process_traffic = Arc::new(ProcessTrafficMonitor::new());
+            let process_security = Arc::new(ProcessSecurityEngine::new(data_dir.clone()));
+            let process_traffic =
+                Arc::new(ProcessTrafficMonitor::with_security(process_security.clone()));
             let process_traffic_guard = start_process_traffic_monitor(process_traffic.clone());
             let dhcp_monitor = DhcpMonitor::load_from_dir(data_dir.clone());
             start_dhcp_listener(dhcp_monitor.clone());
@@ -457,6 +519,7 @@ pub fn run() {
                 data_dir,
                 traffic,
                 process_traffic,
+                process_security,
                 dhcp_monitor,
                 _process_traffic_guard: process_traffic_guard,
             });
@@ -504,6 +567,10 @@ pub fn run() {
             import_inventory,
             get_traffic_history,
             get_process_traffic,
+            check_process_hash,
+            get_process_hash_cache,
+            get_threat_intel_key_status,
+            save_threat_intel_keys,
             start_deep_investigation,
             cancel_deep_investigation,
             scan_wifi,

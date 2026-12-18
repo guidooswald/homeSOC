@@ -278,10 +278,82 @@ pub struct ProcessTrafficSample {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessRiskFactor {
+    pub severity: String,
+    pub code: String,
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessSecuritySummary {
+    pub rating: String,
+    pub score: u8,
+    pub signature_status: String,
+    pub signer: Option<String>,
+    pub signature_detail: Option<String>,
+    pub is_lotl_binary: bool,
+    pub suspicious_path: bool,
+    pub masquerading: bool,
+    pub online_checked: bool,
+    pub online_verdict: Option<String>,
+    pub sha256: Option<String>,
+    pub reasons: Vec<ProcessRiskFactor>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HashProviderResult {
+    pub provider: String,
+    pub display_name: String,
+    pub status: String,
+    pub summary: String,
+    pub detail: Option<String>,
+    pub detections: Option<u32>,
+    pub total_engines: Option<u32>,
+    pub detection_pct: Option<u8>,
+    pub trust_score: Option<u8>,
+    pub tags: Vec<String>,
+    pub permalink: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessHashCheckResult {
+    pub pid: u32,
+    pub name: String,
+    pub exe_path: String,
+    pub file_size: u64,
+    pub sha256: String,
+    pub checked_at: String,
+    pub from_cache: bool,
+    pub security: ProcessSecuritySummary,
+    pub providers: Vec<HashProviderResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreatIntelKeyStatus {
+    pub has_virustotal_key: bool,
+    pub has_malwarebazaar_key: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreatIntelKeysUpdate {
+    #[serde(default)]
+    pub virustotal_api_key: Option<String>,
+    #[serde(default)]
+    pub malwarebazaar_auth_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessTrafficInfo {
     pub pid: u32,
     pub name: String,
     pub exe_path: Option<String>,
+    #[serde(default)]
+    pub parent_pid: Option<u32>,
+    #[serde(default)]
+    pub parent_name: Option<String>,
+    #[serde(default)]
+    pub security: Option<ProcessSecuritySummary>,
     pub alive: bool,
     pub current_rx_bps: u64,
     pub current_tx_bps: u64,

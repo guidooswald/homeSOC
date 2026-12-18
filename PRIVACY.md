@@ -1,6 +1,6 @@
 # Privacy Policy — HomeSOC
 
-**Last updated:** 2026-12-14  
+**Last updated:** 2026-12-18  
 **Publisher:** guidooswald  
 **Repository:** https://github.com/guidooswald/homeSOC
 
@@ -11,24 +11,29 @@ HomeSOC is a local Windows 11 network security and diagnostics utility. It does 
 To provide its core features, HomeSOC reads and processes the following information strictly on your local computer:
 
 - **LAN & Network Discovery Data:** IP addresses, MAC addresses, OUI vendor names, hostnames, open ports, and service banners discovered on the local subnet you choose to scan.
-- **Process & Socket Telemetry:** Local Windows process names, executable paths, PIDs, active/recent TCP/UDP sockets, and per-process byte counters (via Windows ETW and IP Helper APIs).
+- **Process, Socket & Executable Trust Telemetry:** Local Windows process names, executable paths, PIDs/parent PIDs, active/recent TCP/UDP sockets, per-process byte counters (via Windows ETW and IP Helper APIs), offline Authenticode/Windows Security Catalog digital signature verification (`WinVerifyTrust` with offline-only cache/no-revocation flags), and local path/heuristic risk scoring.
 - **Wi-Fi Spectrum Data:** Visible nearby SSIDs, BSSIDs, channels, signal levels, and adapter status (via Windows WLAN APIs).
-- **User Inventory Metadata:** Custom device names, categories, trust labels, notes, and UI theme/layout preferences you save.
+- **User Inventory Metadata:** Custom device names, categories, trust labels, notes, UI theme/layout preferences, and any optional third-party API keys you save.
 
 ## 2. Where Data Is Stored
 
-All persistent data (device inventory, last scan snapshot, DHCP fingerprint cache, and UI theme preference) is stored **locally** in your Windows user profile directory:
+All persistent data (device inventory, last scan snapshot, DHCP fingerprint cache, UI theme preference, and optional VirusTotal/MalwareBazaar API keys in `threat_intel_keys.json`) is stored **locally** in your Windows user profile directory:
 
 ```
 %APPDATA%\com.guidooswald.homesoc\
 ```
 
-You can export your inventory as JSON at any time using the built-in export dialog, and you can delete all stored data by removing that folder.
+You can export your inventory as JSON at any time using the built-in export dialog, and you can delete all stored data by removing that folder (or clear saved API keys inside `PROC_INSPECTOR -> [API KEYS]`).
 
 ## 3. Optional Outbound Network Requests
 
-HomeSOC runs locally and does not phone home. Outbound internet requests occur **only** when you explicitly trigger optional features:
+HomeSOC runs locally and does not phone home. **No executable file is ever uploaded, and zero process hash requests happen automatically.** Outbound internet requests occur **only** when you explicitly click/trigger optional features:
 
+- **Process SHA-256 Hash Check (Click-Triggered Only):** Only when you click **`[CHECK HASH ONLINE]`** in `PROC_INSPECTOR` does HomeSOC compute the executable's local SHA-256 hash and query **only the 64-character SHA-256 hex digest**:
+  - `hash.cymru.com` — receives the split SHA-256 digest via DNS TXT lookup (Team Cymru Malware Hash Registry).
+  - `hashlookup.circl.lu` — receives only the SHA-256 digest via HTTPS GET (CIRCL Hashlookup / NSRL).
+  - `www.virustotal.com` — **only if you configure your own VirusTotal API v3 key**, receives only the SHA-256 digest (file is never uploaded).
+  - `mb-api.abuse.ch` — **only if you configure your own MalwareBazaar Auth-Key**, receives only the SHA-256 digest.
 - **Deep Investigation:** When you run a Deep Investigation on a LAN device, HomeSOC may query third-party public services to help identify the device:
   - `api.maclookup.app` — receives **only the 24-bit OUI vendor prefix** (first 6 hex characters), never the full 48-bit MAC address.
   - `api.duckduckgo.com`, `en.wikipedia.org`, and `www.wikidata.org` — receive public device/model search terms derived from vendor or banner strings.

@@ -9,12 +9,15 @@ import {
   InstalledBrowser,
   InventoryInfo,
   NetworkInterface,
+  ProcessHashCheckResult,
   ProcessTrafficSnapshot,
   ProcTrafficFilter,
   ScanProgress,
   ScanRequest,
   ScanResult,
   StoredDeviceRecord,
+  ThreatIntelKeyStatus,
+  ThreatIntelKeysUpdate,
   TrafficSnapshot,
   WifiScanSnapshot,
 } from "../types/network";
@@ -306,5 +309,53 @@ export async function saveJsonFileNative(
   return invoke<string | null>("save_json_file", {
     defaultName,
     content,
+  });
+}
+
+export async function checkProcessHash(
+  pid: number,
+  forceRefresh = false
+): Promise<ProcessHashCheckResult> {
+  if (isTauri()) {
+    return invoke<ProcessHashCheckResult>("check_process_hash", {
+      pid,
+      forceRefresh,
+    });
+  }
+  return apiRequest<ProcessHashCheckResult>("/api/processes/hash-check", {
+    method: "POST",
+    body: JSON.stringify({ pid, force_refresh: forceRefresh }),
+  });
+}
+
+export async function getProcessHashCache(
+  pid: number
+): Promise<ProcessHashCheckResult | null> {
+  if (isTauri()) {
+    return invoke<ProcessHashCheckResult | null>("get_process_hash_cache", {
+      pid,
+    });
+  }
+  return apiRequest<ProcessHashCheckResult | null>(
+    `/api/processes/hash-cache?pid=${encodeURIComponent(String(pid))}`
+  );
+}
+
+export async function getThreatIntelKeyStatus(): Promise<ThreatIntelKeyStatus> {
+  if (isTauri()) {
+    return invoke<ThreatIntelKeyStatus>("get_threat_intel_key_status");
+  }
+  return apiRequest<ThreatIntelKeyStatus>("/api/settings/threat-intel-keys");
+}
+
+export async function saveThreatIntelKeys(
+  update: ThreatIntelKeysUpdate
+): Promise<ThreatIntelKeyStatus> {
+  if (isTauri()) {
+    return invoke<ThreatIntelKeyStatus>("save_threat_intel_keys", { update });
+  }
+  return apiRequest<ThreatIntelKeyStatus>("/api/settings/threat-intel-keys", {
+    method: "POST",
+    body: JSON.stringify(update),
   });
 }

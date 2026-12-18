@@ -37,8 +37,10 @@ A fast, native desktop utility for LAN host discovery, live per-process ETW & so
 - **Deep Device Investigation:** On-demand probing (HTTP/TLS, SNMPv2c, SMB2, WS-Discovery) plus privacy-conscious **24-bit OUI prefix** vendor lookup (`api.maclookup.app`) and public reference enrichment.
 - **Backup & Restore:** Export and import device inventory and scan snapshots as JSON using the native Windows **Save As** dialog.
 
-### `02: LOCAL_PROCS` — Real-Time Per-Process Traffic & Sockets
+### `02: LOCAL_PROCS` — Real-Time Per-Process Traffic, Sockets & Security Checks
 - **Live ETW byte attribution:** Captures per-process Rx/Tx rates via `Microsoft-Windows-Winsock-AFD` ETW (gracefully falls back to socket-only enumeration if not elevated or in `Performance Log Users`).
+- **Offline process security & risk rating:** Evaluates every tracked process strictly locally with zero automatic network requests using Windows Authenticode and Windows Security Catalog verification (`WinVerifyTrust` with offline-only cache/no-revocation flags), parent-process lineage checks, Living-off-the-Land (LotL) + external I/O detection, drop-path heuristics (`%TEMP%`, `Downloads`, `AppData`), and system binary masquerading checks (`Verified`, `Unverified`, `Suspicious`, `Malicious`, `System`). Filter anytime with the **`RISKY`** filter (`5`) or sort by risk score.
+- **Click-only SHA-256 hash verification:** Clicking **`[CHECK HASH ONLINE]`** in `PROC_INSPECTOR` computes a local SHA-256 digest and queries **only the hash** (never uploading the executable) against **Team Cymru MHR** (DNS TXT) and **CIRCL Hashlookup** (`hashlookup.circl.lu`, honoring `KnownMalicious` first), plus optional user-supplied free keys for **VirusTotal API v3** (4 req/min rate limit) and **MalwareBazaar (abuse.ch)**.
 - **Smooth, epoch-aligned history graphs:** Fixed time-bucket downsampling (`1m`, `5m`, `15m`, `30m`, `1h`) keeps historical curves stable without morphing as they scroll into the past.
 - **Per-socket tracking with 30-minute retention:** Tracks accumulated `rx_bytes` and `tx_bytes` per socket (separated by locality), retains closed sockets for 30 minutes with a `LAST SEEN` column, and includes live search (`grep`) and sortable columns (`PROTO`, `STATE`, `LOCAL`, `REMOTE`, `TRAFFIC`, `LAST SEEN`).
 - **Scope filtering:** Toggle between `ALL_IP`, `NO_LOC` (exclude loopback/local NIC), and `NO_LAN` (external internet only).
@@ -84,6 +86,7 @@ flowchart LR
 | `Esc` | Global | Blur input / clear active search |
 | `r` | `LOCAL_PROCS` | Refresh process snapshot |
 | `l` | `LOCAL_PROCS` | Cycle scope filter (`ALL_IP` → `NO_LOC` → `NO_LAN`) |
+| `1`–`5` | `LOCAL_PROCS` | Switch process filter (`ALL` / `IO>0` / `ESTAB` / `LISTEN` / `RISKY`) |
 
 ---
 
@@ -178,6 +181,7 @@ homeSOC/
 ├── src-tauri/              # Rust backend & Tauri v2 shell
 │   ├── src/bin/            # Companion homesoc-server (Axum)
 │   ├── src/scanner/        # ARP, ICMP, ports, mDNS, SSDP, NetBIOS, mobile ID
+│   ├── src/process_security.rs # Offline Authenticode/heuristics & click-only hash checks
 │   ├── src/process_traffic.rs  # ETW AFD monitor, sockets, locality filtering
 │   ├── src/wifi.rs         # Win32 WLAN spectrum & channel recommendations
 │   ├── src/traffic.rs      # Interface throughput & CPU utilization
