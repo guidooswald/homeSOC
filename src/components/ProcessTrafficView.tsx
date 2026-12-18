@@ -261,10 +261,19 @@ function formatProcessTooltip(
   const parentLine = proc.parent_name
     ? `PARENT: ${proc.parent_name}${proc.parent_pid ? ` (PID ${proc.parent_pid})` : ""}`
     : null;
+  const svcList = proc.services ?? [];
+  const servicesLine =
+    svcList.length > 0
+      ? `SERVICES (${svcList.length}): ${svcList
+          .slice(0, 6)
+          .map((s) => s.name)
+          .join(", ")}${svcList.length > 6 ? ` (+${svcList.length - 6} more)` : ""}`
+      : null;
   const body = [
     `STATUS: ${proc.alive ? "RUNNING" : "EXITED"}`,
     secLine,
     parentLine,
+    servicesLine,
     `PATH: ${proc.exe_path ?? "System / protected image"}`,
     `5M TOTAL: ${formatBytes(proc.total_5m_bytes)} (IN ${formatBytes(proc.total_5m_rx_bytes)} / OUT ${formatBytes(proc.total_5m_tx_bytes)})`,
     `LIVE: IN ${formatRate(proc.current_rx_bps)} · OUT ${formatRate(proc.current_tx_bps)}`,
@@ -790,6 +799,7 @@ export function ProcessTrafficView({
         p.security?.rating ?? "",
         p.security?.signer ?? "",
         p.security?.signature_status ?? "",
+        ...(p.services ?? []).map((s) => `${s.name} ${s.display_name}`),
         ...p.connections.map(
           (c) =>
             `${c.protocol} ${c.local_addr}:${c.local_port} ${c.remote_addr ?? ""}:${c.remote_port ?? ""} ${c.remote_hostname ?? ""} ${c.state}`
@@ -1075,7 +1085,7 @@ export function ProcessTrafficView({
               className="grep-input"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="grep pid, exe, ip, :port..."
+              placeholder="grep pid, exe, svc, ip, :port..."
             />
             {search && (
               <button
@@ -1270,6 +1280,16 @@ export function ProcessTrafficView({
                                 {proc.name}
                               </span>
                               <span className="tag">PID:{proc.pid}</span>
+                              {proc.services && proc.services.length > 0 && (
+                                <span
+                                  className="tag tag-accent"
+                                  title={proc.services
+                                    .map((s) => `${s.name} (${s.display_name})`)
+                                    .join("\n")}
+                                >
+                                  SVC:{proc.services.length}
+                                </span>
+                              )}
                               {proc.security && (
                                 <span
                                   className={`proc-sec-pill ${ratingTokenClass(proc.security.rating)}`}
@@ -1561,6 +1581,24 @@ export function ProcessTrafficView({
                           <span className="trust-token token-untrusted">[MASQUERADING]</span>
                         )}
                       </span>
+                      {selectedProc.services && selectedProc.services.length > 0 && (
+                        <>
+                          <span className="kv-key">
+                            HOSTED SERVICES ({selectedProc.services.length})
+                          </span>
+                          <span className="kv-val proc-svc-list">
+                            {selectedProc.services.map((svc) => (
+                              <span
+                                key={svc.name}
+                                className="tag tag-accent proc-svc-chip"
+                                title={`${svc.display_name} (${svc.name})`}
+                              >
+                                {svc.name}
+                              </span>
+                            ))}
+                          </span>
+                        </>
+                      )}
                     </div>
                   )}
 

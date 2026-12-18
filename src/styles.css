@@ -2008,6 +2008,18 @@ body,
   flex-wrap: wrap;
 }
 
+.proc-svc-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 76px;
+  overflow: auto;
+}
+
+.proc-svc-chip {
+  font-size: 10px;
+}
+
 .proc-sec-reasons {
   display: flex;
   flex-direction: column;

@@ -333,12 +333,18 @@ export interface ThreatIntelKeysUpdate {
   malwarebazaar_auth_key?: string | null;
 }
 
+export interface ProcessServiceInfo {
+  name: string;
+  display_name: string;
+}
+
 export interface ProcessTrafficInfo {
   pid: number;
   name: string;
   exe_path: string | null;
   parent_pid?: number | null;
   parent_name?: string | null;
+  services?: ProcessServiceInfo[];
   security?: ProcessSecuritySummary | null;
   alive: boolean;
   current_rx_bps: number;

@@ -3,14 +3,16 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_INSUFFICIENT_BUFFER, INVALID_HANDLE_VALUE, NO_ERROR,
+    CloseHandle, GetLastError, ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, INVALID_HANDLE_VALUE,
+    NO_ERROR,
 };
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
@@ -19,6 +21,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
     TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
+use windows_sys::Win32::Storage::FileSystem::{GetLogicalDriveStringsW, QueryDosDeviceW};
 use windows_sys::Win32::System::Diagnostics::Etw::{
     CloseTrace, ControlTraceW, EnableTraceEx2, OpenTraceW, ProcessTrace, StartTraceW,
     CONTROLTRACE_HANDLE, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP,
@@ -28,13 +31,17 @@ use windows_sys::Win32::System::Diagnostics::Etw::{
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
+use windows_sys::Win32::System::Services::{
+    CloseServiceHandle, EnumServicesStatusExW, OpenSCManagerW, ENUM_SERVICE_STATUS_PROCESSW,
+    SC_ENUM_PROCESS_INFO, SC_MANAGER_ENUMERATE_SERVICE, SERVICE_ACTIVE, SERVICE_WIN32,
+};
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
 use crate::models::{
-    ProcessConnection, ProcessSecuritySummary, ProcessTrafficInfo, ProcessTrafficSample,
-    ProcessTrafficSnapshot,
+    ProcessConnection, ProcessSecuritySummary, ProcessServiceInfo, ProcessTrafficInfo,
+    ProcessTrafficSample, ProcessTrafficSnapshot,
 };
 use crate::process_security::{OfflineSecurityInput, ProcessSecurityEngine};
 
@@ -647,6 +654,7 @@ struct ProcessRecordState {
     exe_path: Option<String>,
     parent_pid: Option<u32>,
     parent_name: Option<String>,
+    services: Vec<ProcessServiceInfo>,
     exe_queried: bool,
     alive: bool,
     last_seen_ms: i64,
@@ -753,6 +761,19 @@ impl ProcessTrafficMonitor {
     pub fn set_local_ips(&self, local_ips: HashSet<IpAddr>) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.local_ips = local_ips;
+        }
+    }
+
+    pub fn update_services(&self, mut services_by_pid: HashMap<u32, Vec<ProcessServiceInfo>>) {
+        let Ok(mut guard) = self.inner.lock() else {
+            return;
+        };
+        for rec in guard.processes.values_mut() {
+            if let Some(svcs) = services_by_pid.remove(&rec.pid) {
+                rec.services = svcs;
+            } else if !rec.services.is_empty() {
+                rec.services.clear();
+            }
         }
     }
 
@@ -926,6 +947,7 @@ impl ProcessTrafficMonitor {
                         exe_path: None,
                         parent_pid,
                         parent_name: parent_name.clone(),
+                        services: Vec::new(),
                         exe_queried: false,
                         alive: true,
                         last_seen_ms: now_ms,
@@ -1044,6 +1066,7 @@ impl ProcessTrafficMonitor {
                         },
                         parent_pid,
                         parent_name,
+                        services: Vec::new(),
                         exe_queried: true,
                         alive,
                         last_seen_ms: now_ms,
@@ -1290,6 +1313,7 @@ impl ProcessTrafficMonitor {
                 exe_path: rec.exe_path.clone(),
                 parent_pid: rec.parent_pid,
                 parent_name: rec.parent_name.clone(),
+                services: rec.services.clone(),
                 security: Some(sec_summary),
                 alive: rec.alive,
                 current_rx_bps,
@@ -1648,27 +1672,270 @@ fn try_start_afd_etw(monitor: Arc<ProcessTrafficMonitor>) -> Result<(), String> 
     Ok(())
 }
 
-pub fn query_process_exe_path(pid: u32) -> Option<String> {
-    if pid == 0 || pid == 4 {
-        return None;
+#[cfg(target_os = "windows")]
+#[link(name = "ntdll")]
+extern "system" {
+    fn NtQuerySystemInformation(
+        system_information_class: u32,
+        system_information: *mut c_void,
+        system_information_length: u32,
+        return_length: *mut u32,
+    ) -> i32;
+}
+
+#[repr(C)]
+struct UnicodeString {
+    length: u16,
+    maximum_length: u16,
+    buffer: *mut u16,
+}
+
+#[repr(C)]
+struct SystemProcessIdInformation {
+    process_id: *mut c_void,
+    image_name: UnicodeString,
+}
+
+static DOS_DEVICE_MAP: OnceLock<Vec<(String, String)>> = OnceLock::new();
+
+fn build_dos_device_map() -> Vec<(String, String)> {
+    let mut entries = Vec::new();
+    let mut drives_buf = [0u16; 512];
+    let len = unsafe { GetLogicalDriveStringsW(drives_buf.len() as u32, drives_buf.as_mut_ptr()) };
+    if len == 0 || (len as usize) > drives_buf.len() {
+        return entries;
     }
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if handle.is_null() {
-            return None;
+
+    let slice = &drives_buf[..len as usize];
+    for part in slice.split(|&c| c == 0) {
+        if part.len() < 2 {
+            continue;
         }
-        let mut buf = [0u16; 1024];
-        let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
-        CloseHandle(handle);
-        if ok != 0 && len > 0 {
-            let s = String::from_utf16_lossy(&buf[..len as usize]);
-            if !s.is_empty() {
-                return Some(s);
+        let drive_str = String::from_utf16_lossy(part);
+        let drive_colon = drive_str.trim_end_matches('\\');
+        if drive_colon.len() != 2 {
+            continue;
+        }
+        let dos_name_w: Vec<u16> = drive_colon.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut target_buf = [0u16; 512];
+        let copied = unsafe {
+            QueryDosDeviceW(
+                dos_name_w.as_ptr(),
+                target_buf.as_mut_ptr(),
+                target_buf.len() as u32,
+            )
+        };
+        if copied > 0 {
+            let target = decode_utf16_z(&target_buf[..(copied as usize).min(target_buf.len())]);
+            if !target.is_empty() {
+                entries.push((target.to_ascii_lowercase(), drive_colon.to_string()));
             }
         }
-        None
     }
+
+    // Longest NT device prefix first so prefixes don't overlap incorrectly
+    entries.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    entries
+}
+
+pub fn nt_device_path_to_dos(nt_path: &str, device_map: &[(String, String)]) -> String {
+    let trimmed = nt_path.trim();
+    if let Some(rest) = trimmed.strip_prefix(r"\??\") {
+        return rest.to_string();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = trimmed
+        .strip_prefix(r"\SystemRoot\")
+        .or_else(|| lower.strip_prefix(r"\systemroot\").map(|_| &trimmed[12..]))
+    {
+        let sysroot = std::env::var("SystemRoot")
+            .or_else(|_| std::env::var("WINDIR"))
+            .unwrap_or_else(|_| r"C:\Windows".to_string());
+        return format!(r"{}\{}", sysroot.trim_end_matches('\\'), rest);
+    }
+
+    for (dev_lower, drive) in device_map {
+        if let Some(after) = lower.strip_prefix(dev_lower.as_str()) {
+            if after.is_empty() || after.starts_with('\\') {
+                return format!("{drive}{}", &trimmed[dev_lower.len()..]);
+            }
+        }
+    }
+
+    trimmed.to_string()
+}
+
+pub fn query_process_nt_image_path(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    const SYSTEM_PROCESS_ID_INFORMATION: u32 = 88; // 0x58
+    const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC0000004u32 as i32;
+
+    let mut wide_buf = vec![0u16; 512];
+    for attempt in 0..2 {
+        let mut info = SystemProcessIdInformation {
+            process_id: (pid as usize) as *mut c_void,
+            image_name: UnicodeString {
+                length: 0,
+                maximum_length: (wide_buf.len().saturating_mul(2).min(u16::MAX as usize)) as u16,
+                buffer: wide_buf.as_mut_ptr(),
+            },
+        };
+        let status = unsafe {
+            NtQuerySystemInformation(
+                SYSTEM_PROCESS_ID_INFORMATION,
+                (&mut info as *mut SystemProcessIdInformation).cast(),
+                size_of::<SystemProcessIdInformation>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        if status >= 0 && info.image_name.length > 0 {
+            let char_len = (info.image_name.length as usize / 2).min(wide_buf.len());
+            let raw = String::from_utf16_lossy(&wide_buf[..char_len]);
+            let cleaned = raw.trim_end_matches('\0').trim();
+            if cleaned.is_empty() {
+                return None;
+            }
+            let dev_map = DOS_DEVICE_MAP.get_or_init(build_dos_device_map);
+            let dos_path = nt_device_path_to_dos(cleaned, dev_map);
+            if !dos_path.is_empty() {
+                return Some(dos_path);
+            }
+            return None;
+        }
+        if status == STATUS_INFO_LENGTH_MISMATCH && attempt == 0 {
+            let needed_chars = ((info.image_name.maximum_length as usize) + 1) / 2 + 8;
+            wide_buf = vec![0u16; needed_chars.max(1024).min(32768)];
+            continue;
+        }
+        break;
+    }
+    None
+}
+
+pub fn query_process_exe_path(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    if pid == 4 {
+        let sysroot = std::env::var("SystemRoot")
+            .or_else(|_| std::env::var("WINDIR"))
+            .unwrap_or_else(|_| r"C:\Windows".to_string());
+        let ntoskrnl = format!(r"{}\System32\ntoskrnl.exe", sysroot.trim_end_matches('\\'));
+        if Path::new(&ntoskrnl).is_file() {
+            return Some(ntoskrnl);
+        }
+        return query_process_nt_image_path(pid);
+    }
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if !handle.is_null() {
+            let mut buf = [0u16; 1024];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
+            CloseHandle(handle);
+            if ok != 0 && len > 0 {
+                let s = String::from_utf16_lossy(&buf[..len as usize]);
+                if !s.is_empty() {
+                    return Some(s);
+                }
+            }
+        }
+    }
+
+    // Fallback for SYSTEM, service, and Protected Processes (PPL) where OpenProcess fails
+    query_process_nt_image_path(pid)
+}
+
+unsafe fn decode_pwstr_z(ptr: windows_sys::core::PWSTR) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    let mut len = 0usize;
+    while len < 1024 && *ptr.add(len) != 0 {
+        len += 1;
+    }
+    let slice = std::slice::from_raw_parts(ptr, len);
+    String::from_utf16_lossy(slice).trim().to_string()
+}
+
+pub fn enumerate_services_by_pid() -> HashMap<u32, Vec<ProcessServiceInfo>> {
+    let mut map: HashMap<u32, Vec<ProcessServiceInfo>> = HashMap::new();
+    unsafe {
+        let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ENUMERATE_SERVICE);
+        if scm.is_null() {
+            return map;
+        }
+
+        let mut bytes_needed: u32 = 0;
+        let mut services_returned: u32 = 0;
+        let mut resume_handle: u32 = 0;
+        let mut buf: Vec<u64> = vec![0u64; (64 * 1024) / size_of::<u64>()];
+
+        let mut ok = EnumServicesStatusExW(
+            scm,
+            SC_ENUM_PROCESS_INFO,
+            SERVICE_WIN32,
+            SERVICE_ACTIVE,
+            buf.as_mut_ptr().cast(),
+            (buf.len() * size_of::<u64>()) as u32,
+            &mut bytes_needed,
+            &mut services_returned,
+            &mut resume_handle,
+            std::ptr::null(),
+        );
+
+        if ok == 0 && GetLastError() == ERROR_MORE_DATA && bytes_needed > 0 && bytes_needed <= 8 * 1024 * 1024 {
+            let new_u64s = ((bytes_needed as usize) + 64 + size_of::<u64>() - 1) / size_of::<u64>();
+            buf = vec![0u64; new_u64s];
+            resume_handle = 0;
+            ok = EnumServicesStatusExW(
+                scm,
+                SC_ENUM_PROCESS_INFO,
+                SERVICE_WIN32,
+                SERVICE_ACTIVE,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * size_of::<u64>()) as u32,
+                &mut bytes_needed,
+                &mut services_returned,
+                &mut resume_handle,
+                std::ptr::null(),
+            );
+        }
+
+        if ok != 0 && services_returned > 0 {
+            let entries_ptr = buf.as_ptr() as *const ENUM_SERVICE_STATUS_PROCESSW;
+            let max_entries = (buf.len() * size_of::<u64>()) / size_of::<ENUM_SERVICE_STATUS_PROCESSW>();
+            let slice = std::slice::from_raw_parts(entries_ptr, (services_returned as usize).min(max_entries));
+            for entry in slice {
+                let pid = entry.ServiceStatusProcess.dwProcessId;
+                if pid == 0 {
+                    continue;
+                }
+                let svc_name = decode_pwstr_z(entry.lpServiceName);
+                let disp_name = decode_pwstr_z(entry.lpDisplayName);
+                if !svc_name.is_empty() {
+                    map.entry(pid).or_default().push(ProcessServiceInfo {
+                        display_name: if disp_name.is_empty() {
+                            svc_name.clone()
+                        } else {
+                            disp_name
+                        },
+                        name: svc_name,
+                    });
+                }
+            }
+        }
+
+        CloseServiceHandle(scm);
+    }
+
+    for svcs in map.values_mut() {
+        svcs.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    }
+    map
 }
 
 pub fn enumerate_processes() -> HashMap<u32, String> {
@@ -1958,24 +2225,34 @@ pub fn start_process_traffic_monitor(monitor: Arc<ProcessTrafficMonitor>) -> Pro
             }
             tick_count = tick_count.wrapping_add(1);
             let refresh_local_ips = tick_count % 30 == 1;
+            let refresh_services = tick_count % 5 == 1;
             let pending = sampler_monitor.drain_pending_bytes();
-            if let Ok((live_procs, live_sockets, refreshed_ips)) = tokio::task::spawn_blocking(move || {
-                let procs = enumerate_processes_with_parents();
-                let sockets = enumerate_active_sockets();
-                let ips = if refresh_local_ips {
-                    Some(collect_local_host_ips())
-                } else {
-                    None
-                };
-                (procs, sockets, ips)
-            })
-            .await
+            if let Ok((live_procs, live_sockets, refreshed_ips, refreshed_services)) =
+                tokio::task::spawn_blocking(move || {
+                    let procs = enumerate_processes_with_parents();
+                    let sockets = enumerate_active_sockets();
+                    let ips = if refresh_local_ips {
+                        Some(collect_local_host_ips())
+                    } else {
+                        None
+                    };
+                    let services = if refresh_services {
+                        Some(enumerate_services_by_pid())
+                    } else {
+                        None
+                    };
+                    (procs, sockets, ips, services)
+                })
+                .await
             {
                 if let Some(ips) = refreshed_ips {
                     sampler_monitor.set_local_ips(ips);
                 }
                 let now_ms = Utc::now().timestamp_millis();
                 sampler_monitor.record_tick_with_parents(now_ms, pending, &live_procs, live_sockets);
+                if let Some(services) = refreshed_services {
+                    sampler_monitor.update_services(services);
+                }
 
                 for ip in sampler_monitor.collect_ips_needing_dns() {
                     let mon = sampler_monitor.clone();
@@ -2888,5 +3165,50 @@ mod tests {
         mon2.record_tick(now_ms, p2, &live_procs, listen_only);
         let snap2_no_lan = mon2.snapshot_at(now_ms, 300, TrafficFilterMode::Intranet);
         assert_eq!(snap2_no_lan.processes[0].total_5m_bytes, 0);
+    }
+
+    #[test]
+    fn converts_nt_device_paths_to_dos_paths_with_boundary_safety() {
+        let map = vec![
+            (r"\device\harddiskvolume10".to_string(), "D:".to_string()),
+            (r"\device\harddiskvolume1".to_string(), "C:".to_string()),
+        ];
+        assert_eq!(
+            nt_device_path_to_dos(r"\Device\HarddiskVolume1\Windows\System32\svchost.exe", &map),
+            r"C:\Windows\System32\svchost.exe"
+        );
+        assert_eq!(
+            nt_device_path_to_dos(r"\Device\HarddiskVolume10\Games\app.exe", &map),
+            r"D:\Games\app.exe"
+        );
+        assert_eq!(
+            nt_device_path_to_dos(r"\??\C:\Program Files\App\test.exe", &map),
+            r"C:\Program Files\App\test.exe"
+        );
+        let sysroot_res = nt_device_path_to_dos(r"\SystemRoot\System32\ntoskrnl.exe", &map);
+        assert!(sysroot_res.to_ascii_lowercase().ends_with(r"\system32\ntoskrnl.exe"));
+    }
+
+    #[test]
+    fn enumerates_live_windows_services_and_resolves_system_paths() {
+        // PID 4 -> ntoskrnl.exe
+        let pid4_path = query_process_exe_path(4).expect("PID 4 should resolve to ntoskrnl.exe");
+        assert!(
+            pid4_path.to_ascii_lowercase().ends_with(r"\system32\ntoskrnl.exe"),
+            "Unexpected PID 4 path: {pid4_path}"
+        );
+
+        // SystemProcessIdInformation on current PID should return DOS path
+        let self_pid = std::process::id();
+        let nt_res = query_process_nt_image_path(self_pid).expect("Current PID should resolve via SystemProcessIdInformation");
+        assert!(Path::new(&nt_res).exists(), "Resolved path should exist: {nt_res}");
+
+        // Windows SCM enumeration & svchost path resolution without admin
+        let svcs = enumerate_services_by_pid();
+        assert!(!svcs.is_empty(), "Expected active Windows services mapped by PID");
+        if let Some((&svc_pid, _)) = svcs.iter().next() {
+            let svc_exe = query_process_exe_path(svc_pid);
+            assert!(svc_exe.is_some(), "Expected service PID {svc_pid} to resolve exe_path via SystemProcessIdInformation fallback");
+        }
     }
 }

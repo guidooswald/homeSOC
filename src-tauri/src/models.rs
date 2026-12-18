@@ -343,6 +343,12 @@ pub struct ThreatIntelKeysUpdate {
     pub malwarebazaar_auth_key: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProcessServiceInfo {
+    pub name: String,
+    pub display_name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessTrafficInfo {
     pub pid: u32,
@@ -352,6 +358,8 @@ pub struct ProcessTrafficInfo {
     pub parent_pid: Option<u32>,
     #[serde(default)]
     pub parent_name: Option<String>,
+    #[serde(default)]
+    pub services: Vec<ProcessServiceInfo>,
     #[serde(default)]
     pub security: Option<ProcessSecuritySummary>,
     pub alive: bool,

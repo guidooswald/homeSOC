@@ -11,7 +11,7 @@ HomeSOC is a local Windows 11 network security and diagnostics utility. It does 
 To provide its core features, HomeSOC reads and processes the following information strictly on your local computer:
 
 - **LAN & Network Discovery Data:** IP addresses, MAC addresses, OUI vendor names, hostnames, open ports, and service banners discovered on the local subnet you choose to scan.
-- **Process, Socket & Executable Trust Telemetry:** Local Windows process names, executable paths, PIDs/parent PIDs, active/recent TCP/UDP sockets, per-process byte counters (via Windows ETW and IP Helper APIs), offline Authenticode/Windows Security Catalog digital signature verification (`WinVerifyTrust` with offline-only cache/no-revocation flags), and local path/heuristic risk scoring.
+- **Process, Socket & Executable Trust Telemetry:** Local Windows process names, executable paths (including `SYSTEM`/protected image paths resolved via `SystemProcessIdInformation` and active Windows Service names hosted inside `svchost.exe`), PIDs/parent PIDs, active/recent TCP/UDP sockets, per-process byte counters (via Windows ETW and IP Helper APIs), offline Authenticode/Windows Security Catalog digital signature verification (`WinVerifyTrust` with offline-only cache/no-revocation flags), and local path/heuristic risk scoring.
 - **Wi-Fi Spectrum Data:** Visible nearby SSIDs, BSSIDs, channels, signal levels, and adapter status (via Windows WLAN APIs).
 - **User Inventory Metadata:** Custom device names, categories, trust labels, notes, UI theme/layout preferences, and any optional third-party API keys you save.
 

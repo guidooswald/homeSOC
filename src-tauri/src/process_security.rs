@@ -118,13 +118,13 @@ impl ProcessSecurityEngine {
 
     /// Strict offline evaluation for the 1s snapshot loop — zero outbound network requests.
     pub fn evaluate_process_offline(&self, input: &OfflineSecurityInput<'_>) -> ProcessSecuritySummary {
-        if input.pid == 0 || input.pid == 4 || input.exe_path.is_none() {
+        if input.pid == 0 || input.exe_path.is_none() {
             return compute_process_security(
                 input,
                 &LocalSignatureInfo {
                     status: "unavailable".to_string(),
                     signer: None,
-                    detail: Some("Kernel / protected system image".to_string()),
+                    detail: Some("Kernel idle / unmapped image".to_string()),
                 },
                 None,
                 None,
@@ -739,7 +739,7 @@ pub fn compute_process_security(
     providers: Option<&[HashProviderResult]>,
     online_verdict: Option<String>,
 ) -> ProcessSecuritySummary {
-    if input.pid == 0 || input.pid == 4 || input.exe_path.is_none() {
+    if input.pid == 0 || input.exe_path.is_none() {
         let reasons = vec![ProcessRiskFactor {
             severity: "info".to_string(),
             code: "SYSTEM_IMAGE".to_string(),
@@ -747,7 +747,7 @@ pub fn compute_process_security(
             detail: sig
                 .detail
                 .clone()
-                .unwrap_or_else(|| "Windows kernel or protected process; user-mode inspection restricted.".to_string()),
+                .unwrap_or_else(|| "Windows kernel or protected process; executable path unavailable.".to_string()),
         }];
         return ProcessSecuritySummary {
             rating: "system".to_string(),
@@ -768,6 +768,15 @@ pub fn compute_process_security(
     let exe_path = input.exe_path.unwrap_or_default();
     let mut score: i32 = 0;
     let mut reasons: Vec<ProcessRiskFactor> = Vec::new();
+
+    if input.pid == 4 {
+        reasons.push(ProcessRiskFactor {
+            severity: "info".to_string(),
+            code: "KERNEL_SYSTEM_PID".to_string(),
+            title: "Windows Kernel (PID 4)".to_string(),
+            detail: "Network sockets under PID 4 belong to kernel-mode drivers such as srv2.sys (SMB 445) or http.sys (HTTP/WinRM); binary verification targets ntoskrnl.exe.".to_string(),
+        });
+    }
 
     // 1. Authenticode signature state
     match sig.status.as_str() {
@@ -2357,6 +2366,27 @@ mod tests {
             );
             let sha = compute_file_sha256(sys32_notepad).expect("sha256 should compute");
             assert_eq!(sha.len(), 64);
+        }
+
+        let ntoskrnl = Path::new(r"C:\Windows\System32\ntoskrnl.exe");
+        if ntoskrnl.exists() {
+            let sig = verify_authenticode_offline(ntoskrnl);
+            let summary = compute_process_security(
+                &OfflineSecurityInput {
+                    pid: 4,
+                    name: "System",
+                    exe_path: Some(r"C:\Windows\System32\ntoskrnl.exe"),
+                    parent_pid: None,
+                    parent_name: None,
+                    has_external_connection: true,
+                },
+                &sig,
+                None,
+                None,
+                None,
+            );
+            assert_eq!(summary.rating, "verified");
+            assert!(summary.reasons.iter().any(|r| r.code == "KERNEL_SYSTEM_PID"));
         }
     }
 }
