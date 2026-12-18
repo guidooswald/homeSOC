@@ -1,3 +1,4 @@
+pub mod baseline;
 pub mod browser;
 pub mod dhcp_sniffer;
 pub mod investigator;
@@ -22,10 +23,10 @@ use tokio::sync::Mutex;
 use crate::browser::{detect_installed_browsers, open_url_in_browser as launch_browser_url};
 use crate::dhcp_sniffer::{start_dhcp_listener, DhcpMonitor};
 use crate::models::{
-    DeepInvestigationRequest, DeepInvestigationResult, DeviceMetaUpdate, ImportInventoryResult,
-    InstalledBrowser, InventoryInfo, NetworkInterface, ProcessHashCheckResult,
-    ProcessTrafficSnapshot, ScanRequest, ScanResult, StoredDeviceRecord, ThreatIntelKeyStatus,
-    ThreatIntelKeysUpdate, TrafficSnapshot, WifiScanSnapshot,
+    BaselineInfo, BaselineSaveResult, DeepInvestigationRequest, DeepInvestigationResult,
+    DeviceMetaUpdate, ImportInventoryResult, InstalledBrowser, InventoryInfo, NetworkInterface,
+    ProcessHashCheckResult, ProcessTrafficSnapshot, ScanRequest, ScanResult, StoredDeviceRecord,
+    ThreatIntelKeyStatus, ThreatIntelKeysUpdate, TrafficSnapshot, WifiScanSnapshot,
 };
 use crate::process_security::ProcessSecurityEngine;
 use crate::process_traffic::{
@@ -69,9 +70,10 @@ async fn start_scan(
 
     let _guard = state.store_lock.lock().await;
     let mut store = InventoryStore::load_from_dir(&state.data_dir)?;
+    let prev_scan = InventoryStore::load_last_scan(&state.data_dir, &store).ok().flatten();
 
     let app_handle = app.clone();
-    let result = scanner::run_network_scan(
+    let mut result = scanner::run_network_scan(
         request,
         cancel_flag.clone(),
         &mut store,
@@ -87,7 +89,8 @@ async fn start_scan(
         *active = None;
     }
 
-    if let Ok(ref res) = result {
+    if let Ok(ref mut res) = result {
+        baseline::evaluate_scan_drift_from_dir(&state.data_dir, res, prev_scan.as_ref());
         let _ = InventoryStore::save_last_scan(&state.data_dir, res);
     }
 
@@ -136,6 +139,43 @@ async fn get_last_scan(state: State<'_, AppState>) -> Result<Option<ScanResult>,
     let _guard = state.store_lock.lock().await;
     let store = InventoryStore::load_from_dir(&state.data_dir)?;
     InventoryStore::load_last_scan(&state.data_dir, &store)
+}
+
+#[tauri::command]
+async fn get_baseline_info(state: State<'_, AppState>) -> Result<Option<BaselineInfo>, String> {
+    let _guard = state.store_lock.lock().await;
+    baseline::get_baseline_info(&state.data_dir)
+}
+
+#[tauri::command]
+async fn save_baseline(
+    state: State<'_, AppState>,
+    scan: Option<ScanResult>,
+) -> Result<BaselineSaveResult, String> {
+    let _guard = state.store_lock.lock().await;
+    let store = InventoryStore::load_from_dir(&state.data_dir)?;
+    let target_scan = match scan {
+        Some(s) => s,
+        None => InventoryStore::load_last_scan(&state.data_dir, &store)?
+            .ok_or_else(|| "No scan result available to save as baseline.".to_string())?,
+    };
+    let net_base = baseline::baseline_from_scan(&target_scan);
+    let info = baseline::save_baseline(&state.data_dir, &net_base)?;
+
+    let mut updated_scan = target_scan;
+    baseline::evaluate_scan_drift_from_dir(&state.data_dir, &mut updated_scan, None);
+    let _ = InventoryStore::save_last_scan(&state.data_dir, &updated_scan);
+
+    Ok(BaselineSaveResult {
+        info,
+        scan: Some(updated_scan),
+    })
+}
+
+#[tauri::command]
+async fn clear_baseline(state: State<'_, AppState>) -> Result<bool, String> {
+    let _guard = state.store_lock.lock().await;
+    baseline::clear_baseline(&state.data_dir)
 }
 
 #[tauri::command]
@@ -564,6 +604,9 @@ pub fn run() {
             get_saved_inventory,
             get_inventory_info,
             get_last_scan,
+            get_baseline_info,
+            save_baseline,
+            clear_baseline,
             import_inventory,
             get_traffic_history,
             get_process_traffic,

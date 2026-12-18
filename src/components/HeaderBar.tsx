@@ -285,7 +285,7 @@ export function HeaderBar({
               style={{ marginLeft: "auto", flexShrink: 0 }}
               onClick={onDismissProgress}
               type="button"
-              title="Close scan result row"
+              title="Close scan result row (auto-hides after 25s)"
             >
               [x]
             </button>

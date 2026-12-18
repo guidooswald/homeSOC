@@ -143,12 +143,50 @@ export interface DeviceInfo {
   online: boolean;
 }
 
+export interface BaselineInfo {
+  saved_at: string;
+  cidr: string;
+  device_count: number;
+}
+
+export interface DriftChange {
+  device_id: string;
+  device_name: string;
+  ip: string;
+  mac: string | null;
+  kind: string;
+  severity: "high" | "warning" | "info";
+  title: string;
+  detail: string;
+}
+
+export interface DriftReport {
+  source: "baseline" | "previous_scan" | "none";
+  baseline_saved_at: string | null;
+  baseline_cidr: string | null;
+  compared_at: string;
+  total_changes: number;
+  high_count: number;
+  warning_count: number;
+  info_count: number;
+  new_devices: number;
+  missing_devices: number;
+  changed_devices: number;
+  changes: DriftChange[];
+}
+
 export interface ScanResult {
   cidr: string;
   started_at: string;
   finished_at: string;
   duration_ms: number;
   devices: DeviceInfo[];
+  drift?: DriftReport | null;
+}
+
+export interface BaselineSaveResult {
+  info: BaselineInfo;
+  scan: ScanResult | null;
 }
 
 export interface DeviceMetaUpdate {

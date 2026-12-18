@@ -17,7 +17,7 @@ To provide its core features, HomeSOC reads and processes the following informat
 
 ## 2. Where Data Is Stored
 
-All persistent data (device inventory, last scan snapshot, DHCP fingerprint cache, UI theme preference, and optional VirusTotal/MalwareBazaar API keys in `threat_intel_keys.json`) is stored **locally** in your Windows user profile directory:
+All persistent data (device inventory, last scan snapshot, LAN baseline snapshot in `baseline.json`, DHCP fingerprint cache, UI theme preference, and optional VirusTotal/MalwareBazaar API keys in `threat_intel_keys.json`) is stored **locally** in your Windows user profile directory:
 
 ```
 %APPDATA%\com.guidooswald.homesoc\

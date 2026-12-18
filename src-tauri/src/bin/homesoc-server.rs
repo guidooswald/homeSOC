@@ -18,15 +18,16 @@ use tokio::sync::{broadcast, Mutex};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
+use homesoc_lib::baseline;
 use homesoc_lib::browser::{detect_installed_browsers, open_url_in_browser as launch_browser_url};
 use homesoc_lib::dhcp_sniffer::{start_dhcp_listener, DhcpMonitor};
 use homesoc_lib::investigator;
 use homesoc_lib::models::{
-    DeepInvestigationProgress, DeepInvestigationRequest, DeepInvestigationResult,
-    DeviceMetaUpdate, ImportInventoryResult, InstalledBrowser, InventoryInfo, NetworkInterface,
-    ProcessHashCheckResult, ProcessTrafficSnapshot, ScanProgress, ScanRequest, ScanResult,
-    StoredDeviceRecord, ThreatIntelKeyStatus, ThreatIntelKeysUpdate, TrafficSnapshot,
-    WifiScanSnapshot,
+    BaselineInfo, BaselineSaveResult, DeepInvestigationProgress, DeepInvestigationRequest,
+    DeepInvestigationResult, DeviceMetaUpdate, ImportInventoryResult, InstalledBrowser,
+    InventoryInfo, NetworkInterface, ProcessHashCheckResult, ProcessTrafficSnapshot, ScanProgress,
+    ScanRequest, ScanResult, StoredDeviceRecord, ThreatIntelKeyStatus, ThreatIntelKeysUpdate,
+    TrafficSnapshot, WifiScanSnapshot,
 };
 use homesoc_lib::process_security::ProcessSecurityEngine;
 use homesoc_lib::wifi;
@@ -114,6 +115,9 @@ async fn start_scan_handler(
     let _guard = state.store_lock.lock().await;
     let mut store =
         InventoryStore::load_from_dir(&state.data_dir).map_err(ApiError::internal)?;
+    let prev_scan = InventoryStore::load_last_scan(&state.data_dir, &store)
+        .ok()
+        .flatten();
 
     let tx = state.progress_tx.clone();
     let result = scanner::run_network_scan(
@@ -133,7 +137,8 @@ async fn start_scan_handler(
     }
 
     match result {
-        Ok(res) => {
+        Ok(mut res) => {
+            baseline::evaluate_scan_drift_from_dir(&state.data_dir, &mut res, prev_scan.as_ref());
             let _ = InventoryStore::save_last_scan(&state.data_dir, &res);
             Ok(Json(res))
         }
@@ -208,6 +213,54 @@ async fn get_last_scan_handler(
     let store = InventoryStore::load_from_dir(&state.data_dir).map_err(ApiError::internal)?;
     let last = InventoryStore::load_last_scan(&state.data_dir, &store).map_err(ApiError::internal)?;
     Ok(Json(last))
+}
+
+#[derive(Deserialize, Default)]
+struct SaveBaselineBody {
+    scan: Option<ScanResult>,
+}
+
+async fn get_baseline_handler(
+    State(state): State<Arc<WebState>>,
+) -> Result<Json<Option<BaselineInfo>>, ApiError> {
+    let _guard = state.store_lock.lock().await;
+    let info = baseline::get_baseline_info(&state.data_dir).map_err(ApiError::internal)?;
+    Ok(Json(info))
+}
+
+async fn save_baseline_handler(
+    State(state): State<Arc<WebState>>,
+    Json(body): Json<SaveBaselineBody>,
+) -> Result<Json<BaselineSaveResult>, ApiError> {
+    let _guard = state.store_lock.lock().await;
+    let store = InventoryStore::load_from_dir(&state.data_dir).map_err(ApiError::internal)?;
+    let target_scan = match body.scan {
+        Some(s) => s,
+        None => InventoryStore::load_last_scan(&state.data_dir, &store)
+            .map_err(ApiError::internal)?
+            .ok_or_else(|| {
+                ApiError::bad_request("No scan result available to save as baseline.")
+            })?,
+    };
+    let net_base = baseline::baseline_from_scan(&target_scan);
+    let info = baseline::save_baseline(&state.data_dir, &net_base).map_err(ApiError::internal)?;
+
+    let mut updated_scan = target_scan;
+    baseline::evaluate_scan_drift_from_dir(&state.data_dir, &mut updated_scan, None);
+    let _ = InventoryStore::save_last_scan(&state.data_dir, &updated_scan);
+
+    Ok(Json(BaselineSaveResult {
+        info,
+        scan: Some(updated_scan),
+    }))
+}
+
+async fn clear_baseline_handler(
+    State(state): State<Arc<WebState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let _guard = state.store_lock.lock().await;
+    let cleared = baseline::clear_baseline(&state.data_dir).map_err(ApiError::internal)?;
+    Ok(Json(json!({ "ok": true, "cleared": cleared })))
 }
 
 async fn import_inventory_handler(
@@ -493,6 +546,13 @@ async fn main() {
         .route("/api/interfaces", get(list_interfaces_handler))
         .route("/api/scan", post(start_scan_handler))
         .route("/api/scan/last", get(get_last_scan_handler))
+        .route(
+            "/api/baseline",
+            get(get_baseline_handler)
+                .post(save_baseline_handler)
+                .delete(clear_baseline_handler)
+                .layer(DefaultBodyLimit::max(5 * 1024 * 1024)),
+        )
         .route("/api/scan/cancel", post(cancel_scan_handler))
         .route("/api/scan/events", get(scan_events_handler))
         .route("/api/device/meta", post(update_device_meta_handler))

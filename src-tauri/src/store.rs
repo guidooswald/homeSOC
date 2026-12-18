@@ -370,6 +370,10 @@ impl InventoryStore {
             }
         }
 
+        if let Some(report) = result.drift.clone() {
+            crate::baseline::attach_drift_findings_to_devices(&mut result, &report);
+        }
+
         Ok(Some(result))
     }
 }
@@ -555,6 +559,7 @@ mod tests {
                 last_seen: "2026-12-04T10:00:10Z".to_string(),
                 online: true,
             }],
+            drift: None,
         };
 
         InventoryStore::save_last_scan(&dir, &scan).expect("save last scan");

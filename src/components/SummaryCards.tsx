@@ -1,13 +1,24 @@
-import { DeviceInfo, ScanResult } from "../types/network";
+import { BaselineInfo, DeviceInfo, ScanResult } from "../types/network";
 import { FIELD_EXPLANATIONS } from "../utils/explanations";
 import { TuiTooltip } from "./TuiTooltip";
 
 interface SummaryCardsProps {
   devices: DeviceInfo[];
   scanResult: ScanResult | null;
+  baselineInfo: BaselineInfo | null;
+  driftOpen: boolean;
+  onToggleDrift: () => void;
+  onSaveBaseline: () => void;
 }
 
-export function SummaryCards({ devices, scanResult }: SummaryCardsProps) {
+export function SummaryCards({
+  devices,
+  scanResult,
+  baselineInfo,
+  driftOpen,
+  onToggleDrift,
+  onSaveBaseline,
+}: SummaryCardsProps) {
   const totalDevices = devices.length;
   const totalOpenPorts = devices.reduce((sum, d) => sum + d.open_ports.length, 0);
   const hostsWithPorts = devices.filter((d) => d.open_ports.length > 0).length;
@@ -30,6 +41,25 @@ export function SummaryCards({ devices, scanResult }: SummaryCardsProps) {
   const safePct = totalDevices > 0 ? (safeCount / totalDevices) * 100 : 0;
   const unkPct = totalDevices > 0 ? (unknownCount / totalDevices) * 100 : 0;
   const flagPct = totalDevices > 0 ? (flaggedCount / totalDevices) * 100 : 0;
+
+  const drift = scanResult?.drift ?? null;
+  const driftChanges = drift?.total_changes ?? 0;
+  const driftClass = !drift || drift.source === "none"
+    ? ""
+    : driftChanges === 0
+      ? "telemetry-val-safe"
+      : drift.high_count > 0
+        ? "telemetry-val-danger"
+        : drift.warning_count > 0
+          ? "telemetry-val-warn"
+          : "telemetry-val-accent";
+  const driftLabel = !drift || drift.source === "none"
+    ? baselineInfo
+      ? "READY"
+      : "NO_BASE"
+    : driftChanges === 0
+      ? "CLEAN"
+      : `${driftChanges} CHG`;
 
   return (
     <div className="telemetry-strip">
@@ -97,6 +127,34 @@ export function SummaryCards({ devices, scanResult }: SummaryCardsProps) {
           </span>
         </div>
       </TuiTooltip>
+
+      <TuiTooltip {...FIELD_EXPLANATIONS.driftMetric} underline>
+        <button
+          type="button"
+          className={`telemetry-drift-btn ${driftOpen ? "active" : ""}`}
+          onClick={onToggleDrift}
+        >
+          <span className="telemetry-key">DRIFT:</span>
+          <span className={`telemetry-val ${driftClass}`}>{driftLabel}</span>
+          {drift && drift.source !== "none" && (
+            <span className="telemetry-sub">
+              ({drift.source === "baseline" ? "BASE" : "PREV"})
+            </span>
+          )}
+        </button>
+      </TuiTooltip>
+
+      {devices.length > 0 && !baselineInfo && (
+        <TuiTooltip {...FIELD_EXPLANATIONS.setBaseline}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onSaveBaseline}
+          >
+            [SET_BASELINE]
+          </button>
+        </TuiTooltip>
+      )}
     </div>
   );
 }

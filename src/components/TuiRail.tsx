@@ -1,8 +1,9 @@
 import { useRef } from "react";
-import { DeviceInfo, TrustStatus } from "../types/network";
+import { BaselineInfo, DeviceInfo, TrustStatus } from "../types/network";
 import { Explanation, FIELD_EXPLANATIONS, TRUST_EXPLANATIONS } from "../utils/explanations";
 import {
   FilterKey,
+  hasDeviceDrift,
   isLaaDevice,
   isMobileDevice,
   SortDir,
@@ -18,6 +19,9 @@ interface TuiRailProps {
   sortDir: SortDir;
   onSortChange: (sort: SortKey) => void;
   canExport: boolean;
+  baselineInfo: BaselineInfo | null;
+  onSaveBaseline: () => void;
+  onClearBaseline: () => void;
   onLoadSaved: () => void;
   onImportJson: (file: File) => void;
   onExportJson: () => void;
@@ -32,6 +36,9 @@ export function TuiRail({
   sortDir,
   onSortChange,
   canExport,
+  baselineInfo,
+  onSaveBaseline,
+  onClearBaseline,
   onLoadSaved,
   onImportJson,
   onExportJson,
@@ -53,6 +60,7 @@ export function TuiRail({
     ).length,
     mobile: devices.filter(isMobileDevice).length,
     laa: devices.filter(isLaaDevice).length,
+    drift: devices.filter(hasDeviceDrift).length,
   };
 
   const viewItems: [FilterKey, string, string, Explanation][] = [
@@ -64,6 +72,7 @@ export function TuiRail({
     ["alerts", "6", "ALERTS", FIELD_EXPLANATIONS.viewAlerts],
     ["mobile", "7", "MOBILE", FIELD_EXPLANATIONS.viewMobile],
     ["laa", "8", "LAA_MAC", FIELD_EXPLANATIONS.viewLaa],
+    ["drift", "9", "DRIFT", FIELD_EXPLANATIONS.viewDrift],
   ];
 
   const sortItems: [SortKey, string, Explanation][] = [
@@ -173,6 +182,30 @@ export function TuiRail({
               <span>[^] EXPORT_JSON</span>
             </button>
           </TuiTooltip>
+          <TuiTooltip {...FIELD_EXPLANATIONS.setBaseline} block>
+            <button
+              type="button"
+              className="rail-item"
+              disabled={devices.length === 0}
+              onClick={onSaveBaseline}
+            >
+              <span>[=] SET_BASELINE</span>
+              {baselineInfo && (
+                <span className="rail-count">{baselineInfo.device_count}</span>
+              )}
+            </button>
+          </TuiTooltip>
+          {baselineInfo && (
+            <TuiTooltip {...FIELD_EXPLANATIONS.clearBaseline} block>
+              <button
+                type="button"
+                className="rail-item"
+                onClick={onClearBaseline}
+              >
+                <span>[×] CLR_BASELINE</span>
+              </button>
+            </TuiTooltip>
+          )}
         </div>
 
         <div className="rail-block">

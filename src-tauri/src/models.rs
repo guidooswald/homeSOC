@@ -150,6 +150,78 @@ pub struct DeviceInfo {
     pub online: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BaselineTlsSnapshot {
+    pub port: u16,
+    pub subject_cn: Option<String>,
+    pub issuer_cn: Option<String>,
+    pub not_after: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BaselineDeviceSnapshot {
+    pub id: String,
+    pub ip: String,
+    pub mac: Option<String>,
+    pub vendor: Option<String>,
+    pub display_name: String,
+    pub hostname: Option<String>,
+    pub mdns_hostname: Option<String>,
+    pub netbios_name: Option<String>,
+    pub trust_status: TrustStatus,
+    pub is_gateway: bool,
+    pub open_ports: Vec<u16>,
+    pub tls_certs: Vec<BaselineTlsSnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkBaseline {
+    pub saved_at: String,
+    pub cidr: String,
+    pub devices: Vec<BaselineDeviceSnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BaselineInfo {
+    pub saved_at: String,
+    pub cidr: String,
+    pub device_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BaselineSaveResult {
+    pub info: BaselineInfo,
+    pub scan: Option<ScanResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DriftChange {
+    pub device_id: String,
+    pub device_name: String,
+    pub ip: String,
+    pub mac: Option<String>,
+    pub kind: String,
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DriftReport {
+    pub source: String,
+    pub baseline_saved_at: Option<String>,
+    pub baseline_cidr: Option<String>,
+    pub compared_at: String,
+    pub total_changes: usize,
+    pub high_count: usize,
+    pub warning_count: usize,
+    pub info_count: usize,
+    pub new_devices: usize,
+    pub missing_devices: usize,
+    pub changed_devices: usize,
+    pub changes: Vec<DriftChange>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanResult {
     pub cidr: String,
@@ -157,6 +229,8 @@ pub struct ScanResult {
     pub finished_at: String,
     pub duration_ms: u64,
     pub devices: Vec<DeviceInfo>,
+    #[serde(default)]
+    pub drift: Option<DriftReport>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

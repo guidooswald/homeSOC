@@ -11,6 +11,8 @@ import {
   type AppTheme,
   cancelDeepInvestigation,
   cancelScan,
+  clearBaseline,
+  getBaselineInfo,
   getInventoryInfo,
   getLastScan,
   getProcessTraffic,
@@ -19,6 +21,7 @@ import {
   getTrafficHistory,
   importInventory,
   listInterfaces,
+  saveBaseline,
   saveJsonFileNative,
   scanWifi,
   setWindowTheme,
@@ -29,6 +32,7 @@ import {
   updateDeviceMeta,
 } from "./api/client";
 import {
+  BaselineInfo,
   DeepInvestigationProgress,
   DeepInvestigationResult,
   DeviceInfo,
@@ -58,6 +62,7 @@ import { TuiRail } from "./components/TuiRail";
 import {
   DeviceTable,
   FilterKey,
+  hasDeviceDrift,
   isLaaDevice,
   isMobileDevice,
   SortDir,
@@ -245,6 +250,7 @@ const HOTKEY_FILTERS: Record<string, FilterKey> = {
   "6": "alerts",
   "7": "mobile",
   "8": "laa",
+  "9": "drift",
 };
 
 export function App() {
@@ -268,6 +274,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [inventoryInfo, setInventoryInfo] = useState<InventoryInfo | null>(null);
+  const [baselineInfo, setBaselineInfo] = useState<BaselineInfo | null>(null);
 
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
@@ -871,7 +878,19 @@ export function App() {
   useEffect(() => {
     loadInterfaces();
     void handleLoadSaved(true);
+    getBaselineInfo()
+      .then((info) => setBaselineInfo(info))
+      .catch(() => {});
   }, [loadInterfaces, handleLoadSaved]);
+
+  // Auto-hide the scan completion progress bar 25s after the scan finishes
+  useEffect(() => {
+    if (scanning || !progress) return;
+    const timer = window.setTimeout(() => {
+      setProgress(null);
+    }, 25_000);
+    return () => window.clearTimeout(timer);
+  }, [scanning, progress]);
 
   useEffect(() => {
     let active = true;
@@ -981,6 +1000,9 @@ export function App() {
         setSelectedDeviceId(result.devices[0].id);
       }
       await refreshInventoryInfo();
+      getBaselineInfo()
+        .then((info) => setBaselineInfo(info))
+        .catch(() => {});
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.toLowerCase().includes("cancelled")) {
@@ -1136,6 +1158,7 @@ export function App() {
       }
       if (filter === "mobile" && !isMobileDevice(d)) return false;
       if (filter === "laa" && !isLaaDevice(d)) return false;
+      if (filter === "drift" && !hasDeviceDrift(d)) return false;
 
       if (!q) return true;
       const hay = [
@@ -1300,6 +1323,47 @@ export function App() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [activeView, filteredDevices, selectedDeviceId, search, handleLoadSaved]);
+
+  const handleSaveBaseline = async () => {
+    setError(null);
+    setNotice(null);
+    try {
+      const targetScan: ScanResult | null =
+        scanResult ??
+        (devices.length > 0
+          ? {
+              cidr: cidr || "LAN",
+              started_at: new Date().toISOString(),
+              finished_at: new Date().toISOString(),
+              duration_ms: 0,
+              devices,
+            }
+          : null);
+      const res = await saveBaseline(targetScan);
+      setBaselineInfo(res.info);
+      if (res.scan) {
+        setScanResult(res.scan);
+        setDevices(res.scan.devices);
+      }
+      setNotice(
+        `Saved LAN baseline (${res.info.device_count} host(s) on ${res.info.cidr}). Future scans will flag any drift against this snapshot.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleClearBaseline = async () => {
+    setError(null);
+    setNotice(null);
+    try {
+      await clearBaseline();
+      setBaselineInfo(null);
+      setNotice("Cleared saved LAN baseline. Future scans will compare against the previous scan.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const handleExportJson = async () => {
     setError(null);
@@ -1519,6 +1583,9 @@ export function App() {
               sortDir={sortDir}
               onSortChange={handleSortSelect}
               canExport={devices.length > 0 || (inventoryInfo?.record_count ?? 0) > 0}
+              baselineInfo={baselineInfo}
+              onSaveBaseline={() => void handleSaveBaseline()}
+              onClearBaseline={() => void handleClearBaseline()}
               onLoadSaved={() => void handleLoadSaved(false)}
               onImportJson={(file) => void handleImportJson(file)}
               onExportJson={() => void handleExportJson()}
@@ -1544,6 +1611,9 @@ export function App() {
             onSortChange={handleSortSelect}
             onUpdateCategory={handleUpdateCategory}
             selfIps={selfIps}
+            baselineInfo={baselineInfo}
+            onSaveBaseline={() => void handleSaveBaseline()}
+            onClearBaseline={() => void handleClearBaseline()}
           />
 
           <div

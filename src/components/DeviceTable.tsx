@@ -1,5 +1,5 @@
 import { RefObject, useState } from "react";
-import { DeviceInfo, ScanResult, TrustStatus } from "../types/network";
+import { BaselineInfo, DeviceInfo, ScanResult, TrustStatus } from "../types/network";
 import {
   explainCategory,
   explainLatency,
@@ -25,7 +25,12 @@ export type FilterKey =
   | "ports"
   | "alerts"
   | "mobile"
-  | "laa";
+  | "laa"
+  | "drift";
+
+export function hasDeviceDrift(d: DeviceInfo): boolean {
+  return d.findings.some((f) => f.title.startsWith("Drift:"));
+}
 
 export function isLaaDevice(d: DeviceInfo): boolean {
   return Boolean(d.is_randomized_mac);
@@ -149,6 +154,9 @@ interface DeviceTableProps {
     customCategory: string | null
   ) => Promise<void>;
   selfIps: ReadonlySet<string>;
+  baselineInfo: BaselineInfo | null;
+  onSaveBaseline: () => void;
+  onClearBaseline: () => void;
 }
 
 const TRUST_TOKEN: Record<TrustStatus, string> = {
@@ -176,9 +184,14 @@ export function DeviceTable({
   onSortChange,
   onUpdateCategory,
   selfIps,
+  baselineInfo,
+  onSaveBaseline,
+  onClearBaseline,
 }: DeviceTableProps) {
   const { openUrlPrompt } = useUrlOpener();
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [driftOpen, setDriftOpen] = useState(false);
+  const drift = scanResult?.drift ?? null;
   const sortArrow = (key: SortKey) =>
     sortBy === key ? (sortDir === "asc" ? " ▲" : " ▼") : "";
   return (
@@ -202,7 +215,14 @@ export function DeviceTable({
       </div>
 
       <div className="lan-telemetry-bar">
-        <SummaryCards devices={allDevices} scanResult={scanResult} />
+        <SummaryCards
+          devices={allDevices}
+          scanResult={scanResult}
+          baselineInfo={baselineInfo}
+          driftOpen={driftOpen}
+          onToggleDrift={() => setDriftOpen((prev) => !prev)}
+          onSaveBaseline={onSaveBaseline}
+        />
       </div>
 
       <div className="matrix-grep-bar">
@@ -225,6 +245,105 @@ export function DeviceTable({
           </button>
         )}
       </div>
+
+      {driftOpen && (
+        <div className="drift-drawer">
+          <div className="drift-drawer-head">
+            <div className="drift-drawer-title">
+              <span className="mono-strong">BASELINE DRIFT CHECK</span>
+              {baselineInfo ? (
+                <span className="muted">
+                  SAVED BASELINE: {baselineInfo.cidr} · {baselineInfo.device_count} hosts ·{" "}
+                  {new Date(baselineInfo.saved_at).toLocaleString()}
+                </span>
+              ) : drift?.source === "previous_scan" ? (
+                <span className="muted">
+                  AUTO-COMPARED VS PREVIOUS SCAN ({drift.baseline_cidr})
+                </span>
+              ) : (
+                <span className="muted">
+                  NO BASELINE SAVED YET — click [SET BASELINE] to lock in your clean LAN state.
+                </span>
+              )}
+            </div>
+            <div className="drift-drawer-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-accent"
+                disabled={allDevices.length === 0}
+                onClick={onSaveBaseline}
+              >
+                [SET BASELINE]
+              </button>
+              {baselineInfo && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={onClearBaseline}
+                >
+                  [CLEAR]
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setDriftOpen(false)}
+              >
+                [x]
+              </button>
+            </div>
+          </div>
+
+          {drift && drift.source !== "none" && (
+            <>
+              <div className="drift-summary-row">
+                <span className="tag">TOTAL: {drift.total_changes}</span>
+                <span className={`tag ${drift.new_devices > 0 ? "tag-warn" : ""}`}>
+                  NEW: {drift.new_devices}
+                </span>
+                <span className={`tag ${drift.missing_devices > 0 ? "tag-warn" : ""}`}>
+                  MISSING: {drift.missing_devices}
+                </span>
+                <span className={`tag ${drift.changed_devices > 0 ? "tag-accent" : ""}`}>
+                  CHANGED: {drift.changed_devices}
+                </span>
+                <span className="tag">HIGH: {drift.high_count}</span>
+                <span className="tag">WARN: {drift.warning_count}</span>
+              </div>
+
+              {drift.changes.length === 0 ? (
+                <div className="drift-clean-msg">
+                  [OK] No baseline drift detected — all discovered hosts, MACs, ports, TLS certs, and identities match the reference state.
+                </div>
+              ) : (
+                <div className="drift-change-list">
+                  {drift.changes.map((ch, idx) => {
+                    const selectable = allDevices.some((d) => d.id === ch.device_id);
+                    return (
+                      <div
+                        key={`${ch.device_id}-${ch.kind}-${idx}`}
+                        className={`drift-change-row ${selectable ? "drift-clickable" : ""}`}
+                        onClick={() => {
+                          if (selectable) onSelect(ch.device_id);
+                        }}
+                      >
+                        <span className={`proc-sec-sev proc-sec-sev-${ch.severity}`}>
+                          [{ch.severity.toUpperCase()}]
+                        </span>
+                        <span className="mono-strong">{ch.device_name}</span>
+                        <span className="muted">({ch.ip})</span>
+                        <span>
+                          <strong>{ch.title}:</strong> {ch.detail}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {devices.length === 0 ? (
         <div className="empty-state">
@@ -418,6 +537,11 @@ export function DeviceTable({
                             {device.is_randomized_mac && (
                               <TuiTooltip {...FIELD_EXPLANATIONS.laaTag}>
                                 <span className="tag tag-warn">LAA</span>
+                              </TuiTooltip>
+                            )}
+                            {hasDeviceDrift(device) && (
+                              <TuiTooltip {...FIELD_EXPLANATIONS.driftMetric}>
+                                <span className="tag tag-warn">DRIFT</span>
                               </TuiTooltip>
                             )}
                           </div>

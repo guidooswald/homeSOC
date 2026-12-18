@@ -329,6 +329,98 @@ body,
   font-size: 10.5px;
 }
 
+.telemetry-drift-btn {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 1px 6px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.telemetry-drift-btn:hover,
+.telemetry-drift-btn.active {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+}
+
+.drift-drawer {
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-strong);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.drift-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.drift-drawer-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+
+.drift-drawer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.drift-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.drift-clean-msg {
+  font-size: 11px;
+  color: var(--safe);
+  padding: 4px 6px;
+  background: var(--safe-dim);
+  border: 1px solid rgba(124, 179, 105, 0.35);
+}
+
+.drift-change-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow: auto;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 5px;
+}
+
+.drift-change-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  padding: 2px 4px;
+}
+
+.drift-clickable {
+  cursor: pointer;
+}
+
+.drift-clickable:hover {
+  background: var(--bg-hover);
+}
+
 .telemetry-meter {
   display: flex;
   width: 84px;

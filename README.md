@@ -34,6 +34,7 @@ A fast, native desktop utility for LAN host discovery, live per-process ETW & so
 - **Multi-protocol subnet discovery:** Combines ARP (`SendARP`), ICMP ping (`IcmpSendEcho`), NetBIOS (`NBSTAT`), mDNS, SSDP/UPnP description parsing, and passive DHCP fingerprinting.
 - **Port scanning & TLS inspection:** `quick` (52 ports), `standard` (100+ ports), and custom port ranges with HTTP banner/title capture and X.509 certificate metadata inspection.
 - **Trust & inventory management:** Classify hosts as `Safe`, `Unknown`, `Suspicious`, or `Untrusted`, edit custom names/categories/notes, and persist everything locally in `%APPDATA%\com.guidooswald.homesoc\`.
+- **Baseline Drift Check:** Snapshot a clean LAN baseline (`baseline.json`, or automatically compare against the previous scan) to flag newly joined devices, missing trusted hosts, gateway/IP MAC takeovers, newly opened ports, TLS certificate changes, and hostname/vendor drift — filterable via `DRIFT` (`9`) or the inline Drift drawer.
 - **Deep Device Investigation:** On-demand probing (HTTP/TLS, SNMPv2c, SMB2, WS-Discovery) plus privacy-conscious **24-bit OUI prefix** vendor lookup (`api.maclookup.app`) and public reference enrichment.
 - **Backup & Restore:** Export and import device inventory and scan snapshots as JSON using the native Windows **Save As** dialog.
 
@@ -83,6 +84,7 @@ flowchart LR
 | `t` | Global | Toggle bottom telemetry dock |
 | `/` | `LAN_HOSTS` / `LOCAL_PROCS` | Focus search (`grep`) input |
 | `↑` / `↓` | `LAN_HOSTS` | Navigate device list |
+| `1`–`9` | `LAN_HOSTS` | Switch view filter (`ALL` / `UNKNOWN` / `SAFE` / `FLAGGED` / `PORTS>0` / `ALERTS` / `MOBILE` / `LAA_MAC` / `DRIFT`) |
 | `Esc` | Global | Blur input / clear active search |
 | `r` | `LOCAL_PROCS` | Refresh process snapshot |
 | `l` | `LOCAL_PROCS` | Cycle scope filter (`ALL_IP` → `NO_LOC` → `NO_LAN`) |
@@ -181,6 +183,7 @@ homeSOC/
 ├── src-tauri/              # Rust backend & Tauri v2 shell
 │   ├── src/bin/            # Companion homesoc-server (Axum)
 │   ├── src/scanner/        # ARP, ICMP, ports, mDNS, SSDP, NetBIOS, mobile ID
+│   ├── src/baseline.rs     # LAN baseline snapshot & drift detection engine
 │   ├── src/process_security.rs # Offline Authenticode/heuristics & click-only hash checks
 │   ├── src/process_traffic.rs  # ETW AFD monitor, sockets, locality filtering
 │   ├── src/wifi.rs         # Win32 WLAN spectrum & channel recommendations

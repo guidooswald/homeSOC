@@ -718,6 +718,7 @@ where
         finished_at,
         duration_ms,
         devices,
+        drift: None,
     })
 }
 

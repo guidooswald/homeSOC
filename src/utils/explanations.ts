@@ -519,6 +519,11 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     title: "TELEMETRY :: ALERTS",
     body: "Security findings across the network: H = High severity (Telnet, ADB, unauthenticated Docker/Redis, flagged hosts), W = Warnings (SMB, RDP, FTP, expired TLS).",
   },
+  driftMetric: {
+    title: "TELEMETRY :: BASELINE DRIFT",
+    body: "Compares each subnet scan against your saved LAN baseline (or the previous scan if no baseline is set) to spot new hosts, offline trusted hosts, IP/MAC swaps, newly opened ports, TLS cert changes, and identity drift.",
+    note: "Click to inspect all detected baseline drift items or snapshot the current scan as your baseline.",
+  },
   railHide: {
     title: "TOGGLE COMMAND RAIL",
     body: "Hide or show the left filter/command rail to give more width to the host matrix and inspector. Hotkey: B.",
@@ -555,6 +560,10 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     title: "VIEW :: LAA_MAC [8]",
     body: "Show devices using a Locally Administered Address (LAA) — randomized or rotating Wi-Fi privacy MAC addresses used by phones, laptops, or VMs.",
   },
+  viewDrift: {
+    title: "VIEW :: DRIFT [9]",
+    body: "Show hosts exhibiting baseline drift since your saved LAN baseline (or previous scan): new devices, IP/MAC conflicts, new open ports, or changed TLS/host metadata.",
+  },
   sortIp: {
     title: "SORT :: IP_ADDR",
     body: "Sort hosts numerically by IPv4 address (e.g. .1, .2, .11, .101).",
@@ -582,6 +591,14 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
   exportJson: {
     title: "EXPORT JSON BACKUP",
     body: "Downloads a portable JSON backup containing all saved inventory records (trust, names, notes) plus the current scan data.",
+  },
+  setBaseline: {
+    title: "SAVE LAN BASELINE",
+    body: "Snapshots the currently discovered subnet hosts, MACs, open ports, and TLS certificates into baseline.json as your clean reference state for future drift checks.",
+  },
+  clearBaseline: {
+    title: "CLEAR SAVED BASELINE",
+    body: "Removes baseline.json so future scans fall back to comparing against the previous scan instead.",
   },
   gwTag: {
     title: "TAG :: GATEWAY (GW)",

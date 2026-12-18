@@ -1,6 +1,8 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
+  BaselineInfo,
+  BaselineSaveResult,
   DeepInvestigationProgress,
   DeepInvestigationRequest,
   DeepInvestigationResult,
@@ -358,4 +360,34 @@ export async function saveThreatIntelKeys(
     method: "POST",
     body: JSON.stringify(update),
   });
+}
+
+export async function getBaselineInfo(): Promise<BaselineInfo | null> {
+  if (isTauri()) {
+    return invoke<BaselineInfo | null>("get_baseline_info");
+  }
+  return apiRequest<BaselineInfo | null>("/api/baseline");
+}
+
+export async function saveBaseline(
+  scan: ScanResult | null = null
+): Promise<BaselineSaveResult> {
+  if (isTauri()) {
+    return invoke<BaselineSaveResult>("save_baseline", { scan });
+  }
+  return apiRequest<BaselineSaveResult>("/api/baseline", {
+    method: "POST",
+    body: JSON.stringify({ scan }),
+  });
+}
+
+export async function clearBaseline(): Promise<boolean> {
+  if (isTauri()) {
+    return invoke<boolean>("clear_baseline");
+  }
+  const res = await apiRequest<{ ok: boolean; cleared: boolean }>(
+    "/api/baseline",
+    { method: "DELETE" }
+  );
+  return res.cleared;
 }
