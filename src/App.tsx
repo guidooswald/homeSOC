@@ -275,6 +275,7 @@ export function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [inventoryInfo, setInventoryInfo] = useState<InventoryInfo | null>(null);
   const [baselineInfo, setBaselineInfo] = useState<BaselineInfo | null>(null);
+  const [showLicenseModal, setShowLicenseModal] = useState(false);
 
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
@@ -1244,7 +1245,9 @@ export function App() {
         Boolean(target?.isContentEditable);
 
       if (e.key === "Escape") {
-        if (isEditing && target) {
+        if (showLicenseModal) {
+          setShowLicenseModal(false);
+        } else if (isEditing && target) {
           target.blur();
         } else if (activeView === "lan" && search) {
           setSearch("");
@@ -1322,7 +1325,7 @@ export function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeView, filteredDevices, selectedDeviceId, search, handleLoadSaved]);
+  }, [activeView, filteredDevices, selectedDeviceId, search, showLicenseModal, handleLoadSaved]);
 
   const handleSaveBaseline = async () => {
     setError(null);
@@ -1681,17 +1684,76 @@ export function App() {
           ) : (
             <span>STORE: local inventory initializing...</span>
           )}
+          <TuiTooltip {...FIELD_EXPLANATIONS.licenseInfo}>
+            <button
+              type="button"
+              className="status-license-btn"
+              onClick={() => setShowLicenseModal(true)}
+            >
+              [MIT LICENSE]
+            </button>
+          </TuiTooltip>
         </div>
         <TuiTooltip {...FIELD_EXPLANATIONS.hotkeyLegend}>
           <div className="tui-status-right">
             {activeView === "processes"
-              ? "P LAN · W WIFI · J/K NAV · / GREP · 1-4 FILTER · L SCOPE · T TRAFFIC · R REFRESH · ESC CLR"
+              ? "P LAN · W WIFI · J/K NAV · / GREP · 1-5 FILTER · L SCOPE · T TRAFFIC · R REFRESH · ESC CLR"
               : activeView === "wifi"
                 ? "W LAN · P PROCS · T TRAFFIC · ONCE / 1s / 5s / 10s POLL · CLICK AP CURVE TO INSPECT"
-                : "P PROCS · W WIFI · J/K NAV · / GREP · 1-8 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR"}
+                : "P PROCS · W WIFI · J/K NAV · / GREP · 1-9 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR"}
           </div>
         </TuiTooltip>
       </footer>
+
+      {showLicenseModal && (
+        <div
+          className="license-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="HomeSOC MIT License"
+          onClick={() => setShowLicenseModal(false)}
+        >
+          <div
+            className="license-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="license-modal-header">
+              <span>
+                ┌─[LICENSE :: MIT] HomeSOC v{__APP_VERSION__} (build{" "}
+                {__BUILD_NUMBER__} · {__BUILD_HASH__})
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setShowLicenseModal(false)}
+              >
+                [CLOSE]
+              </button>
+            </div>
+            <pre className="license-modal-body">{`MIT License
+
+Copyright (c) 2026 Guido Oswald
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`}</pre>
+          </div>
+        </div>
+      )}
       </div>
     </UrlOpenProvider>
   );

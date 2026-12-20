@@ -3,6 +3,7 @@ name = "homesoc"
 version = "0.1.0"
 description = "HomeSOC — Native Windows 11 Home Network Security Operations Center"
 authors = ["Guido Oswald"]
+license = "MIT"
 edition = "2021"
 default-run = "homesoc"
 

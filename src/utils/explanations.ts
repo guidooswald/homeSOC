@@ -994,4 +994,8 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     title: "COLOR THEME",
     body: "Switch between Dark terminal mode and Bright daylight mode. Updates UI surfaces, graphs, and the native Windows title bar.",
   },
+  licenseInfo: {
+    title: "MIT LICENSE",
+    body: "HomeSOC is open-source software released under the MIT License — Copyright (c) 2026 Guido Oswald. Click to view the full license text.",
+  },
 };

@@ -12,6 +12,7 @@ A fast, native desktop utility for LAN host discovery, live per-process ETW & so
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-1e1b17)](#requirements)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB)](https://tauri.app)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange)](https://www.rust-lang.org)
+[![License: MIT](https://img.shields.io/badge/license-MIT-7cb369)](LICENSE)
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-9NFLDWLSMKF4-0078D4)](https://apps.microsoft.com/detail/9NFLDWLSMKF4)
 
 </div>
@@ -192,6 +193,7 @@ homeSOC/
 │   ├── src/browser.rs      # Installed browser discovery & validated launcher
 │   └── src/store.rs        # Atomic local JSON inventory store
 ├── store/                  # Microsoft Store descriptions (EN/DE/ES/FR) & assets
+├── LICENSE                 # MIT License
 ├── PRIVACY.md              # Privacy policy
 └── SECURITY_REPORT.md      # Security audit & remediation report
 ```
@@ -200,4 +202,4 @@ homeSOC/
 
 ## License
 
-See repository settings or contact the author via [GitHub Issues](https://github.com/guidooswald/homeSOC/issues).
+HomeSOC is licensed under the [MIT License](LICENSE).
