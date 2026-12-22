@@ -6,7 +6,7 @@ use chrono::Utc;
 
 use crate::models::{
     BaselineDeviceSnapshot, BaselineInfo, BaselineTlsSnapshot, DriftChange, DriftReport,
-    NetworkBaseline, ScanResult, SecurityFinding, TrustStatus,
+    NetworkBaseline, ScanResult, SecurityFinding, TrustStatus, WatchdogBaselineSnapshot,
 };
 
 const BASELINE_FILENAME: &str = "baseline.json";
@@ -18,6 +18,13 @@ fn baseline_path(app_data_dir: &Path) -> PathBuf {
 }
 
 pub fn baseline_from_scan(scan: &ScanResult) -> NetworkBaseline {
+    baseline_from_scan_with_watchdog(scan, None)
+}
+
+pub fn baseline_from_scan_with_watchdog(
+    scan: &ScanResult,
+    watchdog: Option<WatchdogBaselineSnapshot>,
+) -> NetworkBaseline {
     let mut devices: Vec<BaselineDeviceSnapshot> = scan
         .devices
         .iter()
@@ -63,7 +70,24 @@ pub fn baseline_from_scan(scan: &ScanResult) -> NetworkBaseline {
         saved_at: Utc::now().to_rfc3339(),
         cidr: scan.cidr.clone(),
         devices,
+        watchdog,
     }
+}
+
+pub fn save_watchdog_baseline_only(
+    app_data_dir: &Path,
+    watchdog: WatchdogBaselineSnapshot,
+    fallback_cidr: &str,
+) -> Result<BaselineInfo, String> {
+    let mut existing = load_baseline(app_data_dir)?.unwrap_or_else(|| NetworkBaseline {
+        saved_at: Utc::now().to_rfc3339(),
+        cidr: fallback_cidr.to_string(),
+        devices: Vec::new(),
+        watchdog: None,
+    });
+    existing.saved_at = Utc::now().to_rfc3339();
+    existing.watchdog = Some(watchdog);
+    save_baseline(app_data_dir, &existing)
 }
 
 pub fn save_baseline(app_data_dir: &Path, baseline: &NetworkBaseline) -> Result<BaselineInfo, String> {

@@ -52,6 +52,13 @@ A fast, native desktop utility for LAN host discovery, live per-process ETW & so
 - **Channel scoring & recommendations:** Identifies overlap warnings and recommends optimal clear channels.
 - **Station retention:** Keeps unseen stations visible for 60 seconds during continuous scanning so intermittent beacons do not flicker.
 
+### `04: WATCHDOG` — Real-Time LAN & Router Watchdogs
+- **ARP / Gateway Spoofing Guard (every 5s, zero packets):** Reads Windows' kernel ARP neighbor cache (`GetIpNetTable2`) to detect gateway MAC takeovers and single MACs claiming multiple LAN IPv4 addresses.
+- **Router UPnP IGD Port-Forwarding Audit & Kill Switch (every 60s, RFC1918 LAN-only):** Queries your router's `InternetGatewayDevice` (`WANIPConnection`/`WANPPPConnection`) to list active port forwards, flag new-vs-baseline or sensitive ports (RDP, SMB, SSH, Telnet, DBs, Docker, ADB, VNC), and remove suspicious rules via a confirmed **`[DELETE]`** button.
+- **DNS & `hosts` File Guard (every 5s local + click-only `[VERIFY DNS]`):** Watches physical adapter DNS servers (VPN-aware) and Windows' `hosts` file SHA-256/entries locally; clicking **`[VERIFY DNS]`** compares fixed-IP canary domains against Cloudflare/Quad9 DoH and tests for NXDOMAIN hijacking.
+- **Rogue DHCP Server Guard (passive always-on + click-only `[PROBE DHCP]`):** Tracks adapter `Dhcpv4Server` changes and DHCP Option 54 (Server Identifier) broadcasts on UDP/67, with an on-demand `DHCPDISCOVER` probe (graceful fallback if Windows holds UDP/68).
+- **Persistent Alerts, Ignore Rules & Windows Toasts:** Stores the last 200 alerts and allowlist rules locally in `%APPDATA%\com.guidooswald.homesoc\watchdog_alerts.json`, anchors expectations to `baseline.json` (or auto-learns on launch), and triggers native Windows toast notifications for `high`-severity alerts (with a `[TOAST: ON/OFF]` toggle and 5-minute cooldown).
+
 ### Desktop Ergonomics & Integration
 - **System telemetry dock:** Resizable split dock with **2/3 `LIVE_TRAFFIC`** and **1/3 `HOST_CPU`** (1 Hz Win32 `GetSystemTimes`).
 - **Browser Picker Modal:** Clicking any HTTP/HTTPS port, external IP, or reference URL opens a picker listing installed browsers, an **Incognito / Private** toggle, and a **Copy URL** button.
@@ -70,6 +77,7 @@ flowchart LR
     CORE --> SCAN["LAN Scanner<br/>(ARP, ICMP, Ports, mDNS, SSDP, NetBIOS)"]
     CORE --> ETW["Process Traffic & Sockets<br/>(ETW AFD + IP Helper)"]
     CORE --> WIFI["Wi-Fi Analyzer<br/>(Win32 WLAN API)"]
+    CORE --> WD["Watchdog Engine<br/>(ARP, UPnP IGD, DNS/hosts, DHCP)"]
     CORE --> SYS["System Telemetry<br/>(GetIfTable2 + GetSystemTimes)"]
     CORE --> STORE["Local Inventory Store<br/>(%APPDATA%\\com.guidooswald.homesoc)"]
 ```
@@ -82,6 +90,7 @@ flowchart LR
 | --- | --- | --- |
 | `p` | Global | Toggle `02: LOCAL_PROCS` |
 | `w` | Global | Toggle `03: WIFI` |
+| `g` | Global | Toggle `04: WATCHDOG` |
 | `t` | Global | Toggle bottom telemetry dock |
 | `/` | `LAN_HOSTS` / `LOCAL_PROCS` | Focus search (`grep`) input |
 | `↑` / `↓` | `LAN_HOSTS` | Navigate device list |
@@ -185,6 +194,7 @@ homeSOC/
 │   ├── src/bin/            # Companion homesoc-server (Axum)
 │   ├── src/scanner/        # ARP, ICMP, ports, mDNS, SSDP, NetBIOS, mobile ID
 │   ├── src/baseline.rs     # LAN baseline snapshot & drift detection engine
+│   ├── src/watchdog/       # ARP, UPnP IGD, DNS/hosts, DHCP watchdogs & toasts
 │   ├── src/process_security.rs # Offline Authenticode/heuristics & click-only hash checks
 │   ├── src/process_traffic.rs  # ETW AFD monitor, sockets, locality filtering
 │   ├── src/wifi.rs         # Win32 WLAN spectrum & channel recommendations

@@ -6,36 +6,41 @@ use crate::models::NetworkInterface;
 
 const MAX_SCAN_HOSTS: u32 = 1022; // /22 subnet max
 
-fn is_virtual_adapter(name: &str, description: &str, if_type: IfType, ip: Ipv4Addr) -> bool {
+pub(crate) const VIRTUAL_ADAPTER_KEYWORDS: &[&str] = &[
+    "hyper-v",
+    "vethernet",
+    "wsl",
+    "virtualbox",
+    "vmware",
+    "vbox",
+    "openvpn",
+    "wireguard",
+    "tailscale",
+    "zerotier",
+    "nordlynx",
+    "surfshark",
+    "protonvpn",
+    "bluetooth",
+    "loopback",
+    "npcap",
+    "tap-windows",
+    "wintun",
+    "pseudo",
+];
+
+pub(crate) fn is_virtual_adapter_name(name: &str, description: &str, ip: Ipv4Addr) -> bool {
     let combined = format!("{name} {description}").to_ascii_lowercase();
-    let virtual_keywords = [
-        "hyper-v",
-        "vethernet",
-        "wsl",
-        "virtualbox",
-        "vmware",
-        "vbox",
-        "openvpn",
-        "wireguard",
-        "tailscale",
-        "zerotier",
-        "nordlynx",
-        "surfshark",
-        "protonvpn",
-        "bluetooth",
-        "loopback",
-        "npcap",
-        "tap-windows",
-        "wintun",
-        "pseudo",
-    ];
-    if virtual_keywords.iter().any(|kw| combined.contains(kw)) {
-        return true;
-    }
-    if matches!(if_type, IfType::SoftwareLoopback | IfType::Tunnel) {
+    if VIRTUAL_ADAPTER_KEYWORDS.iter().any(|kw| combined.contains(kw)) {
         return true;
     }
     ip.is_loopback() || ip.is_link_local()
+}
+
+fn is_virtual_adapter(name: &str, description: &str, if_type: IfType, ip: Ipv4Addr) -> bool {
+    if is_virtual_adapter_name(name, description, ip) {
+        return true;
+    }
+    matches!(if_type, IfType::SoftwareLoopback | IfType::Tunnel)
 }
 
 pub fn format_mac(bytes: &[u8]) -> Option<String> {

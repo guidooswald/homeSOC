@@ -9,6 +9,7 @@ pub mod process_traffic;
 pub mod scanner;
 pub mod store;
 pub mod traffic;
+pub mod watchdog;
 pub mod wifi;
 
 use std::fs;
@@ -24,9 +25,11 @@ use crate::browser::{detect_installed_browsers, open_url_in_browser as launch_br
 use crate::dhcp_sniffer::{start_dhcp_listener, DhcpMonitor};
 use crate::models::{
     BaselineInfo, BaselineSaveResult, DeepInvestigationRequest, DeepInvestigationResult,
-    DeviceMetaUpdate, ImportInventoryResult, InstalledBrowser, InventoryInfo, NetworkInterface,
+    DeleteUpnpMappingRequest, DeviceMetaUpdate, DhcpProbeResult, DnsVerifyResult,
+    ImportInventoryResult, InstalledBrowser, InventoryInfo, NetworkInterface,
     ProcessHashCheckResult, ProcessTrafficSnapshot, ScanRequest, ScanResult, StoredDeviceRecord,
-    ThreatIntelKeyStatus, ThreatIntelKeysUpdate, TrafficSnapshot, WifiScanSnapshot,
+    ThreatIntelKeyStatus, ThreatIntelKeysUpdate, TrafficSnapshot, WatchdogSnapshot,
+    WifiScanSnapshot,
 };
 use crate::process_security::ProcessSecurityEngine;
 use crate::process_traffic::{
@@ -34,6 +37,7 @@ use crate::process_traffic::{
 };
 use crate::store::InventoryStore;
 use crate::traffic::{start_background_sampler, TrafficMonitor};
+use crate::watchdog::{start_watchdog_monitor, WatchdogEngine};
 
 pub struct AppState {
     pub active_cancel: Mutex<Option<Arc<AtomicBool>>>,
@@ -43,6 +47,7 @@ pub struct AppState {
     pub process_traffic: Arc<ProcessTrafficMonitor>,
     pub process_security: Arc<ProcessSecurityEngine>,
     pub dhcp_monitor: Arc<DhcpMonitor>,
+    pub watchdog: Arc<WatchdogEngine>,
     pub _process_traffic_guard: ProcessTrafficGuard,
 }
 
@@ -154,28 +159,107 @@ async fn save_baseline(
 ) -> Result<BaselineSaveResult, String> {
     let _guard = state.store_lock.lock().await;
     let store = InventoryStore::load_from_dir(&state.data_dir)?;
+    let watchdog_snap = state.watchdog.current_baseline_snapshot();
     let target_scan = match scan {
-        Some(s) => s,
-        None => InventoryStore::load_last_scan(&state.data_dir, &store)?
-            .ok_or_else(|| "No scan result available to save as baseline.".to_string())?,
+        Some(s) => Some(s),
+        None => InventoryStore::load_last_scan(&state.data_dir, &store)?,
     };
-    let net_base = baseline::baseline_from_scan(&target_scan);
-    let info = baseline::save_baseline(&state.data_dir, &net_base)?;
-
-    let mut updated_scan = target_scan;
-    baseline::evaluate_scan_drift_from_dir(&state.data_dir, &mut updated_scan, None);
-    let _ = InventoryStore::save_last_scan(&state.data_dir, &updated_scan);
-
-    Ok(BaselineSaveResult {
-        info,
-        scan: Some(updated_scan),
-    })
+    let res = if let Some(mut updated_scan) = target_scan {
+        let net_base =
+            baseline::baseline_from_scan_with_watchdog(&updated_scan, Some(watchdog_snap));
+        let info = baseline::save_baseline(&state.data_dir, &net_base)?;
+        baseline::evaluate_scan_drift_from_dir(&state.data_dir, &mut updated_scan, None);
+        let _ = InventoryStore::save_last_scan(&state.data_dir, &updated_scan);
+        BaselineSaveResult {
+            info,
+            scan: Some(updated_scan),
+        }
+    } else {
+        let info = baseline::save_watchdog_baseline_only(&state.data_dir, watchdog_snap, "LAN")?;
+        BaselineSaveResult { info, scan: None }
+    };
+    state.watchdog.sync_baseline_from_disk();
+    Ok(res)
 }
 
 #[tauri::command]
 async fn clear_baseline(state: State<'_, AppState>) -> Result<bool, String> {
     let _guard = state.store_lock.lock().await;
-    baseline::clear_baseline(&state.data_dir)
+    let cleared = baseline::clear_baseline(&state.data_dir)?;
+    state.watchdog.sync_baseline_from_disk();
+    Ok(cleared)
+}
+
+#[tauri::command]
+async fn get_watchdog_snapshot(state: State<'_, AppState>) -> Result<WatchdogSnapshot, String> {
+    Ok(state.watchdog.snapshot())
+}
+
+#[tauri::command]
+async fn refresh_watchdog(
+    state: State<'_, AppState>,
+    include_upnp: Option<bool>,
+) -> Result<WatchdogSnapshot, String> {
+    let snap = state.watchdog.trigger_fast_check().await;
+    if include_upnp.unwrap_or(false) {
+        return Ok(state.watchdog.trigger_upnp_refresh().await);
+    }
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn verify_watchdog_dns(state: State<'_, AppState>) -> Result<DnsVerifyResult, String> {
+    state.watchdog.verify_dns_online().await
+}
+
+#[tauri::command]
+async fn probe_watchdog_dhcp(state: State<'_, AppState>) -> Result<DhcpProbeResult, String> {
+    Ok(state.watchdog.probe_dhcp_online().await)
+}
+
+#[tauri::command]
+async fn delete_upnp_mapping(
+    state: State<'_, AppState>,
+    request: DeleteUpnpMappingRequest,
+) -> Result<WatchdogSnapshot, String> {
+    state.watchdog.delete_upnp_mapping(request).await
+}
+
+#[tauri::command]
+async fn ack_watchdog_alert(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<WatchdogSnapshot, String> {
+    Ok(state.watchdog.ack_alert(&id))
+}
+
+#[tauri::command]
+async fn ignore_watchdog_alert(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<WatchdogSnapshot, String> {
+    Ok(state.watchdog.ignore_alert(&id))
+}
+
+#[tauri::command]
+async fn remove_watchdog_ignore(
+    state: State<'_, AppState>,
+    fingerprint: String,
+) -> Result<WatchdogSnapshot, String> {
+    Ok(state.watchdog.remove_ignore_rule(&fingerprint))
+}
+
+#[tauri::command]
+async fn clear_watchdog_alerts(state: State<'_, AppState>) -> Result<WatchdogSnapshot, String> {
+    Ok(state.watchdog.clear_acknowledged_alerts())
+}
+
+#[tauri::command]
+async fn set_watchdog_settings(
+    state: State<'_, AppState>,
+    toast_enabled: bool,
+) -> Result<WatchdogSnapshot, String> {
+    Ok(state.watchdog.set_toast_enabled(toast_enabled))
 }
 
 #[tauri::command]
@@ -552,6 +636,8 @@ pub fn run() {
             let process_traffic_guard = start_process_traffic_monitor(process_traffic.clone());
             let dhcp_monitor = DhcpMonitor::load_from_dir(data_dir.clone());
             start_dhcp_listener(dhcp_monitor.clone());
+            let watchdog = WatchdogEngine::new(data_dir.clone(), dhcp_monitor.clone());
+            start_watchdog_monitor(watchdog.clone());
             drop(_rt_guard);
             app.manage(AppState {
                 active_cancel: Mutex::new(None),
@@ -561,6 +647,7 @@ pub fn run() {
                 process_traffic,
                 process_security,
                 dhcp_monitor,
+                watchdog,
                 _process_traffic_guard: process_traffic_guard,
             });
             if let Some(window) = app.get_webview_window("main") {
@@ -607,6 +694,16 @@ pub fn run() {
             get_baseline_info,
             save_baseline,
             clear_baseline,
+            get_watchdog_snapshot,
+            refresh_watchdog,
+            verify_watchdog_dns,
+            probe_watchdog_dhcp,
+            delete_upnp_mapping,
+            ack_watchdog_alert,
+            ignore_watchdog_alert,
+            remove_watchdog_ignore,
+            clear_watchdog_alerts,
+            set_watchdog_settings,
             import_inventory,
             get_traffic_history,
             get_process_traffic,

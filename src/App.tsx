@@ -9,9 +9,12 @@ import {
 } from "react";
 import {
   type AppTheme,
+  ackWatchdogAlert,
   cancelDeepInvestigation,
   cancelScan,
   clearBaseline,
+  clearWatchdogAlerts,
+  deleteUpnpMapping,
   getBaselineInfo,
   getInventoryInfo,
   getLastScan,
@@ -19,23 +22,33 @@ import {
   getRuntimeMode,
   getSavedInventory,
   getTrafficHistory,
+  getWatchdogSnapshot,
+  ignoreWatchdogAlert,
   importInventory,
   listInterfaces,
+  probeWatchdogDhcp,
+  refreshWatchdog,
+  removeWatchdogIgnore,
   saveBaseline,
   saveJsonFileNative,
   scanWifi,
+  setWatchdogToastEnabled,
   setWindowTheme,
   startDeepInvestigation,
   startScan,
   subscribeInvestigationProgress,
   subscribeScanProgress,
   updateDeviceMeta,
+  verifyWatchdogDns,
 } from "./api/client";
 import {
   BaselineInfo,
   DeepInvestigationProgress,
   DeepInvestigationResult,
+  DeleteUpnpMappingRequest,
   DeviceInfo,
+  DhcpProbeResult,
+  DnsVerifyResult,
   HomeSocExportBundle,
   InventoryInfo,
   NetworkInterface,
@@ -50,6 +63,7 @@ import {
   TrafficSnapshot,
   TrafficWindow,
   TrustStatus,
+  WatchdogSnapshot,
   WifiNetworkEntry,
   WifiScanMode,
   WifiScanSnapshot,
@@ -58,6 +72,7 @@ import { ActiveView, HeaderBar, ProfileMode } from "./components/HeaderBar";
 import { TrafficChart } from "./components/TrafficChart";
 import { ProcessTrafficView } from "./components/ProcessTrafficView";
 import { WifiRssiSample, WifiView } from "./components/WifiView";
+import { WatchdogView } from "./components/WatchdogView";
 import { TuiRail } from "./components/TuiRail";
 import {
   DeviceTable,
@@ -388,6 +403,133 @@ export function App() {
     }
   });
   const [processSnapshot, setProcessSnapshot] = useState<ProcessTrafficSnapshot | null>(null);
+  const [watchdogSnapshot, setWatchdogSnapshot] = useState<WatchdogSnapshot | null>(null);
+  const [watchdogError, setWatchdogError] = useState<string | null>(null);
+  const [watchdogRefreshing, setWatchdogRefreshing] = useState(false);
+  const [watchdogUpnpRefreshing, setWatchdogUpnpRefreshing] = useState(false);
+  const [watchdogVerifyingDns, setWatchdogVerifyingDns] = useState(false);
+  const [watchdogProbingDhcp, setWatchdogProbingDhcp] = useState(false);
+
+  const pollWatchdog = useCallback(async () => {
+    try {
+      const snap = await getWatchdogSnapshot();
+      setWatchdogSnapshot(snap);
+      setWatchdogError(null);
+    } catch (err) {
+      setWatchdogError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void pollWatchdog();
+    const intervalMs = activeView === "watchdog" ? 3000 : 6000;
+    const id = window.setInterval(() => {
+      void pollWatchdog();
+    }, intervalMs);
+    return () => window.clearInterval(id);
+  }, [activeView, pollWatchdog]);
+
+  const handleWatchdogRefresh = useCallback(async (includeUpnp = false) => {
+    if (includeUpnp) {
+      setWatchdogUpnpRefreshing(true);
+    } else {
+      setWatchdogRefreshing(true);
+    }
+    setWatchdogError(null);
+    try {
+      const snap = await refreshWatchdog(includeUpnp);
+      setWatchdogSnapshot(snap);
+    } catch (err) {
+      setWatchdogError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (includeUpnp) {
+        setWatchdogUpnpRefreshing(false);
+      } else {
+        setWatchdogRefreshing(false);
+      }
+    }
+  }, []);
+
+  const handleVerifyWatchdogDns = useCallback(async (): Promise<DnsVerifyResult | null> => {
+    setWatchdogVerifyingDns(true);
+    setWatchdogError(null);
+    try {
+      const res = await verifyWatchdogDns();
+      await pollWatchdog();
+      return res;
+    } catch (err) {
+      setWatchdogError(err instanceof Error ? err.message : String(err));
+      return null;
+    } finally {
+      setWatchdogVerifyingDns(false);
+    }
+  }, [pollWatchdog]);
+
+  const handleProbeWatchdogDhcp = useCallback(async (): Promise<DhcpProbeResult | null> => {
+    setWatchdogProbingDhcp(true);
+    setWatchdogError(null);
+    try {
+      const res = await probeWatchdogDhcp();
+      await pollWatchdog();
+      return res;
+    } catch (err) {
+      setWatchdogError(err instanceof Error ? err.message : String(err));
+      return null;
+    } finally {
+      setWatchdogProbingDhcp(false);
+    }
+  }, [pollWatchdog]);
+
+  const handleDeleteUpnpMapping = useCallback(async (req: DeleteUpnpMappingRequest) => {
+    setWatchdogError(null);
+    try {
+      const snap = await deleteUpnpMapping(req);
+      setWatchdogSnapshot(snap);
+      setNotice(`Deleted UPnP forward ${req.protocol} :${req.external_port}.`);
+    } catch (err) {
+      setWatchdogError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const handleAckWatchdogAlert = useCallback(async (id: string) => {
+    try {
+      setWatchdogSnapshot(await ackWatchdogAlert(id));
+    } catch (err) {
+      setWatchdogError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const handleIgnoreWatchdogAlert = useCallback(async (id: string) => {
+    try {
+      setWatchdogSnapshot(await ignoreWatchdogAlert(id));
+    } catch (err) {
+      setWatchdogError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const handleRemoveWatchdogIgnore = useCallback(async (fp: string) => {
+    try {
+      setWatchdogSnapshot(await removeWatchdogIgnore(fp));
+    } catch (err) {
+      setWatchdogError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const handleClearWatchdogAcked = useCallback(async () => {
+    try {
+      setWatchdogSnapshot(await clearWatchdogAlerts());
+    } catch (err) {
+      setWatchdogError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const handleToggleWatchdogToast = useCallback(async (enabled: boolean) => {
+    try {
+      setWatchdogSnapshot(await setWatchdogToastEnabled(enabled));
+    } catch (err) {
+      setWatchdogError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
   const [processError, setProcessError] = useState<string | null>(null);
 
   const [wifiScanMode, setWifiScanMode] = useState<WifiScanMode>(() => {
@@ -1275,6 +1417,12 @@ export function App() {
         return;
       }
 
+      if (e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        setActiveView((prev) => (prev === "watchdog" ? "lan" : "watchdog"));
+        return;
+      }
+
       if (activeView !== "lan") return;
 
       if (e.key === "/") {
@@ -1497,6 +1645,11 @@ export function App() {
         onSelectView={setActiveView}
         processCount={processSnapshot?.processes.length ?? 0}
         wifiCount={wifiSnapshot?.networks.length ?? 0}
+        watchdogAlertSummary={{
+          high: watchdogSnapshot?.active_high_count ?? 0,
+          warning: watchdogSnapshot?.active_warning_count ?? 0,
+          unacked: watchdogSnapshot?.unacked_count ?? 0,
+        }}
         devices={devices}
         interfaces={interfaces}
         showVirtual={showVirtual}
@@ -1571,6 +1724,25 @@ export function App() {
           onSplitterPointerDown={handleSplitterPointerDown}
           onResetSplitter={() => setWifiInspectorWidth(460)}
         />
+      ) : activeView === "watchdog" ? (
+        <WatchdogView
+          snapshot={watchdogSnapshot}
+          error={watchdogError}
+          refreshing={watchdogRefreshing}
+          upnpRefreshing={watchdogUpnpRefreshing}
+          verifyingDns={watchdogVerifyingDns}
+          probingDhcp={watchdogProbingDhcp}
+          onRefresh={(inc) => void handleWatchdogRefresh(inc)}
+          onVerifyDns={handleVerifyWatchdogDns}
+          onProbeDhcp={handleProbeWatchdogDhcp}
+          onDeleteUpnp={handleDeleteUpnpMapping}
+          onAckAlert={(id) => void handleAckWatchdogAlert(id)}
+          onIgnoreAlert={(id) => void handleIgnoreWatchdogAlert(id)}
+          onRemoveIgnore={(fp) => void handleRemoveWatchdogIgnore(fp)}
+          onClearAcked={() => void handleClearWatchdogAcked()}
+          onToggleToast={(en) => void handleToggleWatchdogToast(en)}
+          onSaveBaseline={() => void handleSaveBaseline().then(() => pollWatchdog())}
+        />
       ) : (
         <main
           ref={muxRef}
@@ -1617,6 +1789,8 @@ export function App() {
             baselineInfo={baselineInfo}
             onSaveBaseline={() => void handleSaveBaseline()}
             onClearBaseline={() => void handleClearBaseline()}
+            watchdogSnapshot={watchdogSnapshot}
+            onOpenWatchdog={() => setActiveView("watchdog")}
           />
 
           <div
@@ -1697,10 +1871,12 @@ export function App() {
         <TuiTooltip {...FIELD_EXPLANATIONS.hotkeyLegend}>
           <div className="tui-status-right">
             {activeView === "processes"
-              ? "P LAN · W WIFI · J/K NAV · / GREP · 1-5 FILTER · L SCOPE · T TRAFFIC · R REFRESH · ESC CLR"
+              ? "P LAN · W WIFI · G GUARD · J/K NAV · / GREP · 1-5 FILTER · L SCOPE · T TRAFFIC · R REFRESH · ESC CLR"
               : activeView === "wifi"
-                ? "W LAN · P PROCS · T TRAFFIC · ONCE / 1s / 5s / 10s POLL · CLICK AP CURVE TO INSPECT"
-                : "P PROCS · W WIFI · J/K NAV · / GREP · 1-9 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR"}
+                ? "W LAN · P PROCS · G GUARD · T TRAFFIC · ONCE / 1s / 5s / 10s POLL · CLICK AP CURVE TO INSPECT"
+                : activeView === "watchdog"
+                  ? "G LAN · P PROCS · W WIFI · T TRAFFIC · 5s LOCAL · 60s UPnP · CLICK-ONLY DOH VERIFY"
+                  : "P PROCS · W WIFI · G GUARD · J/K NAV · / GREP · 1-9 VIEW · B RAIL · T TRAFFIC · R RELOAD · ESC CLR"}
           </div>
         </TuiTooltip>
       </footer>

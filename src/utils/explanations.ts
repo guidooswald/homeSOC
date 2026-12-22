@@ -998,4 +998,42 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     title: "MIT LICENSE",
     body: "HomeSOC is open-source software released under the MIT License — Copyright (c) 2026 Guido Oswald. Click to view the full license text.",
   },
+  viewWatchdog: {
+    title: "VIEW :: 04: WATCHDOG",
+    body: "Real-time LAN & router watchdogs: ARP/gateway spoof guard, router UPnP IGD port-forward audit, DNS & hosts file guard, and rogue DHCP server detection.",
+    note: "Hotkey: [g]. Automatic checks run locally every 5s (UPnP LAN every 60s).",
+  },
+  guardMetric: {
+    title: "REAL-TIME GUARD STATUS",
+    body: "Live summary from 04: WATCHDOG across ARP spoofing, UPnP port forwards, DNS/hosts integrity, and rogue DHCP monitoring. Click to open Watchdog.",
+  },
+  watchdogArp: {
+    title: "ARP / GATEWAY SPOOF GUARD",
+    body: "Reads Windows' kernel ARP neighbor table every 5 seconds with zero packets sent. Flags gateway MAC changes (MITM risk) and single MACs claiming multiple IPs.",
+  },
+  watchdogUpnp: {
+    title: "ROUTER UPnP IGD PORT FORWARDS",
+    body: "Discovers your router's InternetGatewayDevice over RFC1918 LAN every 60 seconds and lists active UPnP port forwards. You can delete suspicious rules immediately.",
+  },
+  watchdogDns: {
+    title: "DNS & HOSTS FILE GUARD",
+    body: "Monitors your physical adapter's DNS servers (VPN-aware) and Windows hosts file SHA-256 & entries every 5 seconds strictly locally.",
+  },
+  watchdogVerifyDns: {
+    title: "CLICK-ONLY DOH DNS VERIFICATION",
+    body: "Only when clicked, compares your local DNS resolver against Cloudflare/Quad9 DoH for fixed-IP canary domains and tests for NXDOMAIN hijacking.",
+    note: "Never runs automatically in the background.",
+  },
+  watchdogDhcp: {
+    title: "ROGUE DHCP SERVER GUARD",
+    body: "Monitors your adapter's DHCPv4 server and passive UDP/67 DHCP Option 54 broadcasts to spot unauthorized DHCP servers on the LAN.",
+  },
+  watchdogProbeDhcp: {
+    title: "ACTIVE DHCPDISCOVER PROBE",
+    body: "Broadcasts a single synthetic DHCPDISCOVER to detect quiet rogue DHCP servers. Falls back cleanly if Windows DHCP Client holds UDP/68.",
+  },
+  watchdogToast: {
+    title: "WINDOWS TOAST NOTIFICATIONS",
+    body: "Toggle native Windows 11 toast notifications for HIGH-severity watchdog alerts (5-minute cooldown per alert type).",
+  },
 };

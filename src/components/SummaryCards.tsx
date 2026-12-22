@@ -1,4 +1,4 @@
-import { BaselineInfo, DeviceInfo, ScanResult } from "../types/network";
+import { BaselineInfo, DeviceInfo, ScanResult, WatchdogSnapshot } from "../types/network";
 import { FIELD_EXPLANATIONS } from "../utils/explanations";
 import { TuiTooltip } from "./TuiTooltip";
 
@@ -9,6 +9,8 @@ interface SummaryCardsProps {
   driftOpen: boolean;
   onToggleDrift: () => void;
   onSaveBaseline: () => void;
+  watchdogSnapshot: WatchdogSnapshot | null;
+  onOpenWatchdog: () => void;
 }
 
 export function SummaryCards({
@@ -18,6 +20,8 @@ export function SummaryCards({
   driftOpen,
   onToggleDrift,
   onSaveBaseline,
+  watchdogSnapshot,
+  onOpenWatchdog,
 }: SummaryCardsProps) {
   const totalDevices = devices.length;
   const totalOpenPorts = devices.reduce((sum, d) => sum + d.open_ports.length, 0);
@@ -141,6 +145,31 @@ export function SummaryCards({
               ({drift.source === "baseline" ? "BASE" : "PREV"})
             </span>
           )}
+        </button>
+      </TuiTooltip>
+
+      <TuiTooltip {...FIELD_EXPLANATIONS.guardMetric} underline>
+        <button
+          type="button"
+          className="telemetry-drift-btn"
+          onClick={onOpenWatchdog}
+        >
+          <span className="telemetry-key">GUARD:</span>
+          <span
+            className={`telemetry-val ${
+              (watchdogSnapshot?.active_high_count ?? 0) > 0
+                ? "telemetry-val-danger"
+                : (watchdogSnapshot?.active_warning_count ?? 0) > 0
+                  ? "telemetry-val-warn"
+                  : "telemetry-val-safe"
+            }`}
+          >
+            {(watchdogSnapshot?.active_high_count ?? 0) > 0
+              ? `${watchdogSnapshot!.active_high_count} HIGH`
+              : (watchdogSnapshot?.active_warning_count ?? 0) > 0
+                ? `${watchdogSnapshot!.active_warning_count} WARN`
+                : "OK"}
+          </span>
         </button>
       </TuiTooltip>
 

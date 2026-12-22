@@ -4,7 +4,13 @@ import { FIELD_EXPLANATIONS } from "../utils/explanations";
 import { TuiTooltip } from "./TuiTooltip";
 
 export type ProfileMode = "quick" | "standard" | "custom";
-export type ActiveView = "lan" | "processes" | "wifi";
+export type ActiveView = "lan" | "processes" | "wifi" | "watchdog";
+
+interface WatchdogAlertSummary {
+  high: number;
+  warning: number;
+  unacked: number;
+}
 
 interface HeaderBarProps {
   runtimeMode: RuntimeMode;
@@ -14,6 +20,7 @@ interface HeaderBarProps {
   onSelectView: (view: ActiveView) => void;
   processCount: number;
   wifiCount: number;
+  watchdogAlertSummary: WatchdogAlertSummary;
   devices: DeviceInfo[];
   interfaces: NetworkInterface[];
   showVirtual: boolean;
@@ -46,6 +53,7 @@ export function HeaderBar({
   onSelectView,
   processCount,
   wifiCount,
+  watchdogAlertSummary,
   devices,
   interfaces,
   showVirtual,
@@ -139,6 +147,33 @@ export function HeaderBar({
                 onClick={() => onSelectView("wifi")}
               >
                 [03: WIFI{wifiCount > 0 ? ` (${wifiCount})` : ""}]
+              </button>
+            </TuiTooltip>
+            <TuiTooltip {...FIELD_EXPLANATIONS.viewWatchdog}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeView === "watchdog"}
+                className={`view-tab-btn ${activeView === "watchdog" ? "active" : ""}`}
+                onClick={() => onSelectView("watchdog")}
+              >
+                [04: WATCHDOG{" "}
+                <span
+                  className={`wd-tab-badge ${
+                    watchdogAlertSummary.high > 0
+                      ? "danger wd-pulse"
+                      : watchdogAlertSummary.warning > 0
+                        ? "warn"
+                        : "ok"
+                  }`}
+                >
+                  {watchdogAlertSummary.high > 0
+                    ? `ALERT:${watchdogAlertSummary.high}`
+                    : watchdogAlertSummary.warning > 0
+                      ? `WARN:${watchdogAlertSummary.warning}`
+                      : "OK"}
+                </span>
+                ]
               </button>
             </TuiTooltip>
           </div>

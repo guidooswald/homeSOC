@@ -8,13 +8,14 @@ use std::time::Duration;
 
 use chrono::Utc;
 
-use crate::models::DhcpFingerprint;
+use crate::models::{DhcpFingerprint, ObservedDhcpServer};
 
 const DHCP_MAGIC_COOKIE: [u8; 4] = [99, 130, 83, 99];
 
 pub struct DhcpMonitor {
     data_dir: PathBuf,
     by_mac: RwLock<HashMap<String, DhcpFingerprint>>,
+    observed_servers: RwLock<HashMap<String, ObservedDhcpServer>>,
     active: AtomicBool,
     status_msg: RwLock<Option<String>>,
 }
@@ -30,6 +31,7 @@ impl DhcpMonitor {
         Arc::new(Self {
             data_dir,
             by_mac: RwLock::new(initial),
+            observed_servers: RwLock::new(HashMap::new()),
             active: AtomicBool::new(false),
             status_msg: RwLock::new(None),
         })
@@ -66,6 +68,9 @@ impl DhcpMonitor {
             if !incoming.param_req_list.is_empty() {
                 entry.param_req_list = incoming.param_req_list;
             }
+            if incoming.server_id.is_some() {
+                entry.server_id = incoming.server_id.clone();
+            }
             let (os_g, dev_g) = classify_dhcp_fingerprint(
                 entry.hostname.as_deref(),
                 entry.vendor_class.as_deref(),
@@ -77,7 +82,7 @@ impl DhcpMonitor {
             if dev_g.is_some() {
                 entry.device_guess = dev_g;
             }
-            entry.last_seen = incoming.last_seen;
+            entry.last_seen = incoming.last_seen.clone();
 
             if map.len() > 256 {
                 if let Some(oldest_key) = map
@@ -90,6 +95,38 @@ impl DhcpMonitor {
             }
             map.clone()
         };
+
+        if let Some(srv_ip) = incoming.server_id.as_deref() {
+            let trimmed = srv_ip.trim();
+            if !trimmed.is_empty() {
+                if let Ok(mut servers) = self.observed_servers.write() {
+                    let now = incoming.last_seen.clone();
+                    let entry = servers.entry(trimmed.to_string()).or_insert_with(|| {
+                        ObservedDhcpServer {
+                            server_ip: trimmed.to_string(),
+                            source: "option54_broadcast".to_string(),
+                            first_seen: now.clone(),
+                            last_seen: now.clone(),
+                            lease_count: 0,
+                            offered_gateway: None,
+                            offered_dns: Vec::new(),
+                            expected: true,
+                        }
+                    });
+                    entry.lease_count = entry.lease_count.saturating_add(1);
+                    entry.last_seen = now;
+                    if servers.len() > 64 {
+                        if let Some(oldest) = servers
+                            .iter()
+                            .min_by(|a, b| a.1.last_seen.cmp(&b.1.last_seen))
+                            .map(|(k, _)| k.clone())
+                        {
+                            servers.remove(&oldest);
+                        }
+                    }
+                }
+            }
+        }
 
         let _ = fs::create_dir_all(&self.data_dir);
         if let Ok(json) = serde_json::to_string_pretty(&snapshot) {
@@ -119,6 +156,15 @@ impl DhcpMonitor {
                 .cloned();
         }
         None
+    }
+
+    pub fn observed_dhcp_servers(&self) -> Vec<ObservedDhcpServer> {
+        let Ok(map) = self.observed_servers.read() else {
+            return Vec::new();
+        };
+        let mut list: Vec<ObservedDhcpServer> = map.values().cloned().collect();
+        list.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
+        list
     }
 }
 
@@ -196,6 +242,7 @@ pub fn parse_dhcp_packet(pkt: &[u8]) -> Option<DhcpFingerprint> {
     let mut msg_type: Option<u8> = None;
     let mut hostname: Option<String> = None;
     let mut vendor_class: Option<String> = None;
+    let mut server_id: Option<String> = None;
     let mut param_req_list: Vec<u8> = Vec::new();
 
     let mut pos = 240usize;
@@ -233,6 +280,12 @@ pub fn parse_dhcp_packet(pkt: &[u8]) -> Option<DhcpFingerprint> {
             55 if !val.is_empty() => {
                 param_req_list = val.iter().copied().take(32).collect();
             }
+            54 if val.len() == 4 => {
+                let srv = Ipv4Addr::new(val[0], val[1], val[2], val[3]);
+                if !srv.is_unspecified() && !srv.is_broadcast() {
+                    server_id = Some(srv.to_string());
+                }
+            }
             60 if !val.is_empty() => {
                 let s = String::from_utf8_lossy(val)
                     .trim_matches(|c: char| c.is_control() || c.is_whitespace())
@@ -262,6 +315,7 @@ pub fn parse_dhcp_packet(pkt: &[u8]) -> Option<DhcpFingerprint> {
         hostname,
         vendor_class,
         param_req_list,
+        server_id,
         os_guess,
         device_guess,
         last_seen: Utc::now().to_rfc3339(),
@@ -401,5 +455,18 @@ mod tests {
         assert_eq!(fp.mac, "06:11:22:33:44:55");
         assert_eq!(fp.os_guess.as_deref(), Some("iOS / Apple Device"));
         assert!(fp.device_guess.as_deref().unwrap().contains("iPhone"));
+    }
+
+    #[test]
+    fn parses_dhcp_option_54_server_identifier() {
+        let mut opts = Vec::new();
+        opts.extend_from_slice(&[53, 1, 3]);
+        opts.extend_from_slice(&[50, 4, 192, 168, 1, 90]);
+        opts.extend_from_slice(&[54, 4, 192, 168, 1, 1]);
+
+        let raw = build_test_dhcp_pkt([0x02, 0x11, 0x22, 0x33, 0x44, 0x66], &opts);
+        let fp = parse_dhcp_packet(&raw).expect("valid DHCPREQUEST with Option 54");
+        assert_eq!(fp.server_id.as_deref(), Some("192.168.1.1"));
+        assert_eq!(fp.last_ip.as_deref(), Some("192.168.1.90"));
     }
 }

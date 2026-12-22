@@ -1,5 +1,11 @@
 import { RefObject, useState } from "react";
-import { BaselineInfo, DeviceInfo, ScanResult, TrustStatus } from "../types/network";
+import {
+  BaselineInfo,
+  DeviceInfo,
+  ScanResult,
+  TrustStatus,
+  WatchdogSnapshot,
+} from "../types/network";
 import {
   explainCategory,
   explainLatency,
@@ -157,6 +163,8 @@ interface DeviceTableProps {
   baselineInfo: BaselineInfo | null;
   onSaveBaseline: () => void;
   onClearBaseline: () => void;
+  watchdogSnapshot: WatchdogSnapshot | null;
+  onOpenWatchdog: () => void;
 }
 
 const TRUST_TOKEN: Record<TrustStatus, string> = {
@@ -187,6 +195,8 @@ export function DeviceTable({
   baselineInfo,
   onSaveBaseline,
   onClearBaseline,
+  watchdogSnapshot,
+  onOpenWatchdog,
 }: DeviceTableProps) {
   const { openUrlPrompt } = useUrlOpener();
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
@@ -222,6 +232,8 @@ export function DeviceTable({
           driftOpen={driftOpen}
           onToggleDrift={() => setDriftOpen((prev) => !prev)}
           onSaveBaseline={onSaveBaseline}
+          watchdogSnapshot={watchdogSnapshot}
+          onOpenWatchdog={onOpenWatchdog}
         />
       </div>
 

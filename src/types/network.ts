@@ -677,3 +677,188 @@ export interface InstalledBrowser {
   supports_incognito: boolean;
   incognito_flag: string;
 }
+
+export interface HostsFileEntry {
+  ip: string;
+  hostnames: string[];
+  suspicious: boolean;
+  reason: string | null;
+}
+
+export interface ArpNeighborEntry {
+  ip: string;
+  mac: string;
+  state: string;
+  is_gateway: boolean;
+  interface_index: number;
+  vendor: string | null;
+}
+
+export interface ArpDuplicateMac {
+  mac: string;
+  ips: string[];
+  vendor: string | null;
+}
+
+export interface ArpGuardState {
+  checked_at: string;
+  interface_name: string | null;
+  local_ip: string | null;
+  gateway_ip: string | null;
+  gateway_mac: string | null;
+  expected_gateway_mac: string | null;
+  baseline_source: string;
+  neighbor_count: number;
+  duplicate_macs: ArpDuplicateMac[];
+  neighbors: ArpNeighborEntry[];
+  status: "ok" | "warning" | "alert" | string;
+}
+
+export interface UpnpPortMapping {
+  id: string;
+  gateway_ip: string;
+  gateway_name: string | null;
+  control_url: string;
+  service_type: string;
+  protocol: string;
+  external_port: number;
+  internal_client: string;
+  internal_port: number;
+  enabled: boolean;
+  description: string;
+  lease_duration_secs: number;
+  remote_host: string;
+  is_new_vs_baseline: boolean;
+  is_risky_port: boolean;
+  risk_reason: string | null;
+}
+
+export interface UpnpIgdState {
+  checked_at: string | null;
+  gateway_ip: string | null;
+  gateway_name: string | null;
+  external_ip: string | null;
+  control_url: string | null;
+  service_type: string | null;
+  available: boolean;
+  status_message: string;
+  mappings: UpnpPortMapping[];
+}
+
+export interface DnsCheckItem {
+  domain: string;
+  local_ips: string[];
+  doh_ips: string[];
+  doh_provider: string;
+  matched: boolean;
+  note: string;
+}
+
+export interface DnsVerifyResult {
+  checked_at: string;
+  doh_provider: string;
+  nxdomain_hijacked: boolean;
+  nxdomain_ips: string[];
+  checks: DnsCheckItem[];
+  summary: string;
+  status: "ok" | "alert" | "error" | string;
+}
+
+export interface DnsGuardState {
+  checked_at: string;
+  interface_name: string | null;
+  dns_servers: string[];
+  expected_dns_servers: string[];
+  vpn_active: boolean;
+  vpn_interfaces: string[];
+  hosts_path: string;
+  hosts_sha256: string | null;
+  expected_hosts_sha256: string | null;
+  hosts_entry_count: number;
+  hosts_entries: HostsFileEntry[];
+  last_verify: DnsVerifyResult | null;
+  status: "ok" | "warning" | "alert" | string;
+}
+
+export interface ObservedDhcpServer {
+  server_ip: string;
+  source: string;
+  first_seen: string;
+  last_seen: string;
+  lease_count: number;
+  offered_gateway: string | null;
+  offered_dns: string[];
+  expected: boolean;
+}
+
+export interface DhcpProbeResult {
+  probed_at: string;
+  offers: ObservedDhcpServer[];
+  status: "ok" | "rogue_detected" | "unavailable" | string;
+  message: string;
+}
+
+export interface DhcpGuardState {
+  checked_at: string;
+  adapter_dhcp_server: string | null;
+  expected_dhcp_server: string | null;
+  passive_listener_active: boolean;
+  passive_listener_status: string | null;
+  observed_servers: ObservedDhcpServer[];
+  last_probe: DhcpProbeResult | null;
+  status: "ok" | "warning" | "alert" | string;
+}
+
+export interface WatchdogAlert {
+  id: string;
+  fingerprint: string;
+  category: string;
+  severity: "high" | "warning" | "info" | string;
+  title: string;
+  detail: string;
+  first_seen: string;
+  last_seen: string;
+  occurrences: number;
+  acknowledged: boolean;
+  ignored: boolean;
+  active: boolean;
+}
+
+export interface WatchdogIgnoreRule {
+  fingerprint: string;
+  category: string;
+  label: string;
+  created_at: string;
+}
+
+export interface WatchdogSettings {
+  toast_enabled: boolean;
+  arp_poll_secs: number;
+  upnp_poll_secs: number;
+}
+
+export interface WatchdogSnapshot {
+  running: boolean;
+  baseline_source: "baseline" | "auto_learned" | "none" | string;
+  baseline_saved_at: string | null;
+  last_fast_tick: string | null;
+  last_upnp_tick: string | null;
+  active_high_count: number;
+  active_warning_count: number;
+  unacked_count: number;
+  arp: ArpGuardState;
+  upnp: UpnpIgdState;
+  dns: DnsGuardState;
+  dhcp: DhcpGuardState;
+  alerts: WatchdogAlert[];
+  ignore_rules: WatchdogIgnoreRule[];
+  settings: WatchdogSettings;
+}
+
+export interface DeleteUpnpMappingRequest {
+  control_url: string;
+  service_type: string;
+  remote_host: string;
+  external_port: number;
+  protocol: string;
+}

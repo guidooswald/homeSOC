@@ -13,11 +13,12 @@ To provide its core features, HomeSOC reads and processes the following informat
 - **LAN & Network Discovery Data:** IP addresses, MAC addresses, OUI vendor names, hostnames, open ports, and service banners discovered on the local subnet you choose to scan.
 - **Process, Socket & Executable Trust Telemetry:** Local Windows process names, executable paths (including `SYSTEM`/protected image paths resolved via `SystemProcessIdInformation` and active Windows Service names hosted inside `svchost.exe`), PIDs/parent PIDs, active/recent TCP/UDP sockets, per-process byte counters (via Windows ETW and IP Helper APIs), offline Authenticode/Windows Security Catalog digital signature verification (`WinVerifyTrust` with offline-only cache/no-revocation flags), and local path/heuristic risk scoring.
 - **Wi-Fi Spectrum Data:** Visible nearby SSIDs, BSSIDs, channels, signal levels, and adapter status (via Windows WLAN APIs).
-- **User Inventory Metadata:** Custom device names, categories, trust labels, notes, UI theme/layout preferences, and any optional third-party API keys you save.
+- **Real-Time LAN & Router Watchdog Telemetry:** Local Windows kernel ARP neighbor entries (`GetIpNetTable2`, every 5s, zero packets sent), physical adapter DNS/DHCP/gateway configuration (`GetAdaptersAddresses`), Windows `hosts` file SHA-256 and entries, passive DHCP Option 54 broadcasts (UDP/67), and RFC1918 LAN-only router UPnP IGD port-mapping tables (every 60s).
+- **User Inventory Metadata:** Custom device names, categories, trust labels, notes, UI theme/layout preferences, watchdog ignore rules/notification preference, and any optional third-party API keys you save.
 
 ## 2. Where Data Is Stored
 
-All persistent data (device inventory, last scan snapshot, LAN baseline snapshot in `baseline.json`, DHCP fingerprint cache, UI theme preference, and optional VirusTotal/MalwareBazaar API keys in `threat_intel_keys.json`) is stored **locally** in your Windows user profile directory:
+All persistent data (device inventory, last scan snapshot, LAN & watchdog baseline snapshot in `baseline.json`, watchdog alert history/ignore rules/toast preference in `watchdog_alerts.json` capped at 200 events, DHCP fingerprint cache, UI theme preference, and optional VirusTotal/MalwareBazaar API keys in `threat_intel_keys.json`) is stored **locally** in your Windows user profile directory:
 
 ```
 %APPDATA%\com.guidooswald.homesoc\
@@ -29,6 +30,7 @@ You can export your inventory as JSON at any time using the built-in export dial
 
 HomeSOC runs locally and does not phone home. **No executable file is ever uploaded, and zero process hash requests happen automatically.** Outbound internet requests occur **only** when you explicitly click/trigger optional features:
 
+- **DNS Hijack Verification (Click-Triggered Only):** Only when you click **`[VERIFY DNS]`** in `04: WATCHDOG` does HomeSOC query public DNS-over-HTTPS JSON APIs (`cloudflare-dns.com`, with fallback to `dns.quad9.net:5053`) for fixed canary domains (`one.one.one.one`, `dns.quad9.net`, `example.com`) and a randomized nonexistent hostname to compare against your local resolver. This check never runs automatically in the background.
 - **Process SHA-256 Hash Check (Click-Triggered Only):** Only when you click **`[CHECK HASH ONLINE]`** in `PROC_INSPECTOR` does HomeSOC compute the executable's local SHA-256 hash and query **only the 64-character SHA-256 hex digest**:
   - `hash.cymru.com` — receives the split SHA-256 digest via DNS TXT lookup (Team Cymru Malware Hash Registry).
   - `hashlookup.circl.lu` — receives only the SHA-256 digest via HTTPS GET (CIRCL Hashlookup / NSRL).

@@ -6,7 +6,10 @@ import {
   DeepInvestigationProgress,
   DeepInvestigationRequest,
   DeepInvestigationResult,
+  DeleteUpnpMappingRequest,
   DeviceMetaUpdate,
+  DhcpProbeResult,
+  DnsVerifyResult,
   ImportInventoryResult,
   InstalledBrowser,
   InventoryInfo,
@@ -21,6 +24,7 @@ import {
   ThreatIntelKeyStatus,
   ThreatIntelKeysUpdate,
   TrafficSnapshot,
+  WatchdogSnapshot,
   WifiScanSnapshot,
 } from "../types/network";
 
@@ -390,4 +394,108 @@ export async function clearBaseline(): Promise<boolean> {
     { method: "DELETE" }
   );
   return res.cleared;
+}
+
+export async function getWatchdogSnapshot(): Promise<WatchdogSnapshot> {
+  if (isTauri()) {
+    return invoke<WatchdogSnapshot>("get_watchdog_snapshot");
+  }
+  return apiRequest<WatchdogSnapshot>("/api/watchdog");
+}
+
+export async function refreshWatchdog(
+  includeUpnp = false
+): Promise<WatchdogSnapshot> {
+  if (isTauri()) {
+    return invoke<WatchdogSnapshot>("refresh_watchdog", { includeUpnp });
+  }
+  return apiRequest<WatchdogSnapshot>("/api/watchdog/refresh", {
+    method: "POST",
+    body: JSON.stringify({ include_upnp: includeUpnp }),
+  });
+}
+
+export async function verifyWatchdogDns(): Promise<DnsVerifyResult> {
+  if (isTauri()) {
+    return invoke<DnsVerifyResult>("verify_watchdog_dns");
+  }
+  return apiRequest<DnsVerifyResult>("/api/watchdog/verify-dns", {
+    method: "POST",
+  });
+}
+
+export async function probeWatchdogDhcp(): Promise<DhcpProbeResult> {
+  if (isTauri()) {
+    return invoke<DhcpProbeResult>("probe_watchdog_dhcp");
+  }
+  return apiRequest<DhcpProbeResult>("/api/watchdog/probe-dhcp", {
+    method: "POST",
+  });
+}
+
+export async function deleteUpnpMapping(
+  request: DeleteUpnpMappingRequest
+): Promise<WatchdogSnapshot> {
+  if (isTauri()) {
+    return invoke<WatchdogSnapshot>("delete_upnp_mapping", { request });
+  }
+  return apiRequest<WatchdogSnapshot>("/api/watchdog/upnp/delete", {
+    method: "POST",
+    body: JSON.stringify(request),
+  });
+}
+
+export async function ackWatchdogAlert(id: string): Promise<WatchdogSnapshot> {
+  if (isTauri()) {
+    return invoke<WatchdogSnapshot>("ack_watchdog_alert", { id });
+  }
+  return apiRequest<WatchdogSnapshot>("/api/watchdog/alerts/ack", {
+    method: "POST",
+    body: JSON.stringify({ id }),
+  });
+}
+
+export async function ignoreWatchdogAlert(
+  id: string
+): Promise<WatchdogSnapshot> {
+  if (isTauri()) {
+    return invoke<WatchdogSnapshot>("ignore_watchdog_alert", { id });
+  }
+  return apiRequest<WatchdogSnapshot>("/api/watchdog/alerts/ignore", {
+    method: "POST",
+    body: JSON.stringify({ id }),
+  });
+}
+
+export async function removeWatchdogIgnore(
+  fingerprint: string
+): Promise<WatchdogSnapshot> {
+  if (isTauri()) {
+    return invoke<WatchdogSnapshot>("remove_watchdog_ignore", { fingerprint });
+  }
+  return apiRequest<WatchdogSnapshot>("/api/watchdog/alerts/unignore", {
+    method: "POST",
+    body: JSON.stringify({ fingerprint }),
+  });
+}
+
+export async function clearWatchdogAlerts(): Promise<WatchdogSnapshot> {
+  if (isTauri()) {
+    return invoke<WatchdogSnapshot>("clear_watchdog_alerts");
+  }
+  return apiRequest<WatchdogSnapshot>("/api/watchdog/alerts/clear", {
+    method: "POST",
+  });
+}
+
+export async function setWatchdogToastEnabled(
+  toastEnabled: boolean
+): Promise<WatchdogSnapshot> {
+  if (isTauri()) {
+    return invoke<WatchdogSnapshot>("set_watchdog_settings", { toastEnabled });
+  }
+  return apiRequest<WatchdogSnapshot>("/api/watchdog/settings", {
+    method: "POST",
+    body: JSON.stringify({ toast_enabled: toastEnabled }),
+  });
 }

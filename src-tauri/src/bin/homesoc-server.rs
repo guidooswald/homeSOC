@@ -24,12 +24,14 @@ use homesoc_lib::dhcp_sniffer::{start_dhcp_listener, DhcpMonitor};
 use homesoc_lib::investigator;
 use homesoc_lib::models::{
     BaselineInfo, BaselineSaveResult, DeepInvestigationProgress, DeepInvestigationRequest,
-    DeepInvestigationResult, DeviceMetaUpdate, ImportInventoryResult, InstalledBrowser,
-    InventoryInfo, NetworkInterface, ProcessHashCheckResult, ProcessTrafficSnapshot, ScanProgress,
-    ScanRequest, ScanResult, StoredDeviceRecord, ThreatIntelKeyStatus, ThreatIntelKeysUpdate,
-    TrafficSnapshot, WifiScanSnapshot,
+    DeepInvestigationResult, DeleteUpnpMappingRequest, DeviceMetaUpdate, DhcpProbeResult,
+    DnsVerifyResult, ImportInventoryResult, InstalledBrowser, InventoryInfo, NetworkInterface,
+    ProcessHashCheckResult, ProcessTrafficSnapshot, ScanProgress, ScanRequest, ScanResult,
+    StoredDeviceRecord, ThreatIntelKeyStatus, ThreatIntelKeysUpdate, TrafficSnapshot,
+    WatchdogSnapshot, WifiScanSnapshot,
 };
 use homesoc_lib::process_security::ProcessSecurityEngine;
+use homesoc_lib::watchdog::{start_watchdog_monitor, WatchdogEngine};
 use homesoc_lib::wifi;
 use homesoc_lib::process_traffic::{
     start_process_traffic_monitor, ProcessTrafficMonitor, TrafficFilterMode,
@@ -48,6 +50,7 @@ struct WebState {
     process_traffic: Arc<ProcessTrafficMonitor>,
     process_security: Arc<ProcessSecurityEngine>,
     dhcp_monitor: Arc<DhcpMonitor>,
+    watchdog: Arc<WatchdogEngine>,
 }
 
 struct ApiError {
@@ -234,25 +237,30 @@ async fn save_baseline_handler(
 ) -> Result<Json<BaselineSaveResult>, ApiError> {
     let _guard = state.store_lock.lock().await;
     let store = InventoryStore::load_from_dir(&state.data_dir).map_err(ApiError::internal)?;
+    let watchdog_snap = state.watchdog.current_baseline_snapshot();
     let target_scan = match body.scan {
-        Some(s) => s,
+        Some(s) => Some(s),
         None => InventoryStore::load_last_scan(&state.data_dir, &store)
-            .map_err(ApiError::internal)?
-            .ok_or_else(|| {
-                ApiError::bad_request("No scan result available to save as baseline.")
-            })?,
+            .map_err(ApiError::internal)?,
     };
-    let net_base = baseline::baseline_from_scan(&target_scan);
-    let info = baseline::save_baseline(&state.data_dir, &net_base).map_err(ApiError::internal)?;
-
-    let mut updated_scan = target_scan;
-    baseline::evaluate_scan_drift_from_dir(&state.data_dir, &mut updated_scan, None);
-    let _ = InventoryStore::save_last_scan(&state.data_dir, &updated_scan);
-
-    Ok(Json(BaselineSaveResult {
-        info,
-        scan: Some(updated_scan),
-    }))
+    let res = if let Some(mut updated_scan) = target_scan {
+        let net_base =
+            baseline::baseline_from_scan_with_watchdog(&updated_scan, Some(watchdog_snap));
+        let info =
+            baseline::save_baseline(&state.data_dir, &net_base).map_err(ApiError::internal)?;
+        baseline::evaluate_scan_drift_from_dir(&state.data_dir, &mut updated_scan, None);
+        let _ = InventoryStore::save_last_scan(&state.data_dir, &updated_scan);
+        BaselineSaveResult {
+            info,
+            scan: Some(updated_scan),
+        }
+    } else {
+        let info = baseline::save_watchdog_baseline_only(&state.data_dir, watchdog_snap, "LAN")
+            .map_err(ApiError::internal)?;
+        BaselineSaveResult { info, scan: None }
+    };
+    state.watchdog.sync_baseline_from_disk();
+    Ok(Json(res))
 }
 
 async fn clear_baseline_handler(
@@ -260,7 +268,108 @@ async fn clear_baseline_handler(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let _guard = state.store_lock.lock().await;
     let cleared = baseline::clear_baseline(&state.data_dir).map_err(ApiError::internal)?;
+    state.watchdog.sync_baseline_from_disk();
     Ok(Json(json!({ "ok": true, "cleared": cleared })))
+}
+
+#[derive(Deserialize, Default)]
+struct WatchdogRefreshBody {
+    include_upnp: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct AlertIdBody {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct FingerprintBody {
+    fingerprint: String,
+}
+
+#[derive(Deserialize)]
+struct WatchdogSettingsBody {
+    toast_enabled: bool,
+}
+
+async fn get_watchdog_handler(
+    State(state): State<Arc<WebState>>,
+) -> Json<WatchdogSnapshot> {
+    Json(state.watchdog.snapshot())
+}
+
+async fn refresh_watchdog_handler(
+    State(state): State<Arc<WebState>>,
+    Json(body): Json<WatchdogRefreshBody>,
+) -> Json<WatchdogSnapshot> {
+    let snap = state.watchdog.trigger_fast_check().await;
+    if body.include_upnp.unwrap_or(false) {
+        return Json(state.watchdog.trigger_upnp_refresh().await);
+    }
+    Json(snap)
+}
+
+async fn verify_watchdog_dns_handler(
+    State(state): State<Arc<WebState>>,
+) -> Result<Json<DnsVerifyResult>, ApiError> {
+    state
+        .watchdog
+        .verify_dns_online()
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
+}
+
+async fn probe_watchdog_dhcp_handler(
+    State(state): State<Arc<WebState>>,
+) -> Json<DhcpProbeResult> {
+    Json(state.watchdog.probe_dhcp_online().await)
+}
+
+async fn delete_upnp_mapping_handler(
+    State(state): State<Arc<WebState>>,
+    Json(req): Json<DeleteUpnpMappingRequest>,
+) -> Result<Json<WatchdogSnapshot>, ApiError> {
+    state
+        .watchdog
+        .delete_upnp_mapping(req)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+async fn ack_watchdog_alert_handler(
+    State(state): State<Arc<WebState>>,
+    Json(body): Json<AlertIdBody>,
+) -> Json<WatchdogSnapshot> {
+    Json(state.watchdog.ack_alert(&body.id))
+}
+
+async fn ignore_watchdog_alert_handler(
+    State(state): State<Arc<WebState>>,
+    Json(body): Json<AlertIdBody>,
+) -> Json<WatchdogSnapshot> {
+    Json(state.watchdog.ignore_alert(&body.id))
+}
+
+async fn unignore_watchdog_alert_handler(
+    State(state): State<Arc<WebState>>,
+    Json(body): Json<FingerprintBody>,
+) -> Json<WatchdogSnapshot> {
+    Json(state.watchdog.remove_ignore_rule(&body.fingerprint))
+}
+
+async fn clear_watchdog_alerts_handler(
+    State(state): State<Arc<WebState>>,
+) -> Json<WatchdogSnapshot> {
+    Json(state.watchdog.clear_acknowledged_alerts())
+}
+
+async fn set_watchdog_settings_handler(
+    State(state): State<Arc<WebState>>,
+    Json(body): Json<WatchdogSettingsBody>,
+) -> Json<WatchdogSnapshot> {
+    Json(state.watchdog.set_toast_enabled(body.toast_enabled))
 }
 
 async fn import_inventory_handler(
@@ -528,6 +637,8 @@ async fn main() {
     let _etw_guard = start_process_traffic_monitor(process_traffic.clone());
     let dhcp_monitor = DhcpMonitor::load_from_dir(data_dir.clone());
     start_dhcp_listener(dhcp_monitor.clone());
+    let watchdog = WatchdogEngine::new(data_dir.clone(), dhcp_monitor.clone());
+    start_watchdog_monitor(watchdog.clone());
 
     let state = Arc::new(WebState {
         active_cancel: Mutex::new(None),
@@ -539,6 +650,7 @@ async fn main() {
         process_traffic: process_traffic.clone(),
         process_security,
         dhcp_monitor,
+        watchdog,
     });
 
     let app = Router::new()
@@ -579,6 +691,16 @@ async fn main() {
             post(cancel_deep_investigation_handler),
         )
         .route("/api/investigate/events", get(investigate_events_handler))
+        .route("/api/watchdog", get(get_watchdog_handler))
+        .route("/api/watchdog/refresh", post(refresh_watchdog_handler))
+        .route("/api/watchdog/verify-dns", post(verify_watchdog_dns_handler))
+        .route("/api/watchdog/probe-dhcp", post(probe_watchdog_dhcp_handler))
+        .route("/api/watchdog/upnp/delete", post(delete_upnp_mapping_handler))
+        .route("/api/watchdog/alerts/ack", post(ack_watchdog_alert_handler))
+        .route("/api/watchdog/alerts/ignore", post(ignore_watchdog_alert_handler))
+        .route("/api/watchdog/alerts/unignore", post(unignore_watchdog_alert_handler))
+        .route("/api/watchdog/alerts/clear", post(clear_watchdog_alerts_handler))
+        .route("/api/watchdog/settings", post(set_watchdog_settings_handler))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .layer(middleware::from_fn_with_state(port, validate_local_request))
         .with_state(state);

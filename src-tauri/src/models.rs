@@ -179,6 +179,8 @@ pub struct NetworkBaseline {
     pub saved_at: String,
     pub cidr: String,
     pub devices: Vec<BaselineDeviceSnapshot>,
+    #[serde(default)]
+    pub watchdog: Option<WatchdogBaselineSnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -590,6 +592,8 @@ pub struct DhcpFingerprint {
     pub hostname: Option<String>,
     pub vendor_class: Option<String>,
     pub param_req_list: Vec<u8>,
+    #[serde(default)]
+    pub server_id: Option<String>,
     pub os_guess: Option<String>,
     pub device_guess: Option<String>,
     pub last_seen: String,
@@ -782,4 +786,241 @@ pub struct InstalledBrowser {
     pub exe_path: String,
     pub supports_incognito: bool,
     pub incognito_flag: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub struct UpnpMappingKey {
+    pub protocol: String,
+    pub external_port: u16,
+    pub internal_client: String,
+    pub internal_port: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostsFileEntry {
+    pub ip: String,
+    pub hostnames: Vec<String>,
+    pub suspicious: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WatchdogBaselineSnapshot {
+    pub saved_at: String,
+    pub interface_name: Option<String>,
+    pub gateway_ip: Option<String>,
+    pub gateway_mac: Option<String>,
+    pub dhcp_server: Option<String>,
+    #[serde(default)]
+    pub dns_servers: Vec<String>,
+    pub hosts_sha256: Option<String>,
+    #[serde(default)]
+    pub hosts_entries: Vec<HostsFileEntry>,
+    #[serde(default)]
+    pub upnp_mappings: Vec<UpnpMappingKey>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArpNeighborEntry {
+    pub ip: String,
+    pub mac: String,
+    pub state: String,
+    pub is_gateway: bool,
+    pub interface_index: u32,
+    pub vendor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArpDuplicateMac {
+    pub mac: String,
+    pub ips: Vec<String>,
+    pub vendor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArpGuardState {
+    pub checked_at: String,
+    pub interface_name: Option<String>,
+    pub local_ip: Option<String>,
+    pub gateway_ip: Option<String>,
+    pub gateway_mac: Option<String>,
+    pub expected_gateway_mac: Option<String>,
+    pub baseline_source: String,
+    pub neighbor_count: usize,
+    pub duplicate_macs: Vec<ArpDuplicateMac>,
+    pub neighbors: Vec<ArpNeighborEntry>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpnpPortMapping {
+    pub id: String,
+    pub gateway_ip: String,
+    pub gateway_name: Option<String>,
+    pub control_url: String,
+    pub service_type: String,
+    pub protocol: String,
+    pub external_port: u16,
+    pub internal_client: String,
+    pub internal_port: u16,
+    pub enabled: bool,
+    pub description: String,
+    pub lease_duration_secs: u32,
+    pub remote_host: String,
+    pub is_new_vs_baseline: bool,
+    pub is_risky_port: bool,
+    pub risk_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpnpIgdState {
+    pub checked_at: Option<String>,
+    pub gateway_ip: Option<String>,
+    pub gateway_name: Option<String>,
+    pub external_ip: Option<String>,
+    pub control_url: Option<String>,
+    pub service_type: Option<String>,
+    pub available: bool,
+    pub status_message: String,
+    pub mappings: Vec<UpnpPortMapping>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DnsCheckItem {
+    pub domain: String,
+    pub local_ips: Vec<String>,
+    pub doh_ips: Vec<String>,
+    pub doh_provider: String,
+    pub matched: bool,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DnsVerifyResult {
+    pub checked_at: String,
+    pub doh_provider: String,
+    pub nxdomain_hijacked: bool,
+    pub nxdomain_ips: Vec<String>,
+    pub checks: Vec<DnsCheckItem>,
+    pub summary: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DnsGuardState {
+    pub checked_at: String,
+    pub interface_name: Option<String>,
+    pub dns_servers: Vec<String>,
+    pub expected_dns_servers: Vec<String>,
+    pub vpn_active: bool,
+    pub vpn_interfaces: Vec<String>,
+    pub hosts_path: String,
+    pub hosts_sha256: Option<String>,
+    pub expected_hosts_sha256: Option<String>,
+    pub hosts_entry_count: usize,
+    pub hosts_entries: Vec<HostsFileEntry>,
+    pub last_verify: Option<DnsVerifyResult>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ObservedDhcpServer {
+    pub server_ip: String,
+    pub source: String,
+    pub first_seen: String,
+    pub last_seen: String,
+    pub lease_count: u32,
+    pub offered_gateway: Option<String>,
+    #[serde(default)]
+    pub offered_dns: Vec<String>,
+    pub expected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DhcpProbeResult {
+    pub probed_at: String,
+    pub offers: Vec<ObservedDhcpServer>,
+    pub status: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DhcpGuardState {
+    pub checked_at: String,
+    pub adapter_dhcp_server: Option<String>,
+    pub expected_dhcp_server: Option<String>,
+    pub passive_listener_active: bool,
+    pub passive_listener_status: Option<String>,
+    pub observed_servers: Vec<ObservedDhcpServer>,
+    pub last_probe: Option<DhcpProbeResult>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WatchdogAlert {
+    pub id: String,
+    pub fingerprint: String,
+    pub category: String,
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+    pub first_seen: String,
+    pub last_seen: String,
+    pub occurrences: u32,
+    pub acknowledged: bool,
+    pub ignored: bool,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WatchdogIgnoreRule {
+    pub fingerprint: String,
+    pub category: String,
+    pub label: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WatchdogSettings {
+    pub toast_enabled: bool,
+    pub arp_poll_secs: u64,
+    pub upnp_poll_secs: u64,
+}
+
+impl Default for WatchdogSettings {
+    fn default() -> Self {
+        Self {
+            toast_enabled: true,
+            arp_poll_secs: 5,
+            upnp_poll_secs: 60,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WatchdogSnapshot {
+    pub running: bool,
+    pub baseline_source: String,
+    pub baseline_saved_at: Option<String>,
+    pub last_fast_tick: Option<String>,
+    pub last_upnp_tick: Option<String>,
+    pub active_high_count: usize,
+    pub active_warning_count: usize,
+    pub unacked_count: usize,
+    pub arp: ArpGuardState,
+    pub upnp: UpnpIgdState,
+    pub dns: DnsGuardState,
+    pub dhcp: DhcpGuardState,
+    pub alerts: Vec<WatchdogAlert>,
+    pub ignore_rules: Vec<WatchdogIgnoreRule>,
+    pub settings: WatchdogSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteUpnpMappingRequest {
+    pub control_url: String,
+    pub service_type: String,
+    pub remote_host: String,
+    pub external_port: u16,
+    pub protocol: String,
 }
