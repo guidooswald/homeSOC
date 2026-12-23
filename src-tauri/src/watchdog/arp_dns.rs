@@ -354,6 +354,9 @@ pub fn read_arp_neighbors(if_index: u32, gateway_ip: Option<Ipv4Addr>) -> Vec<Ar
                     is_gateway,
                     interface_index: row.InterfaceIndex,
                     vendor,
+                    display_name: None,
+                    dhcp_host: None,
+                    is_randomized_mac: false,
                 });
             }
         }
@@ -790,6 +793,9 @@ mod tests {
                 is_gateway: true,
                 interface_index: 1,
                 vendor: None,
+                display_name: None,
+                dhcp_host: None,
+                is_randomized_mac: false,
             },
             ArpNeighborEntry {
                 ip: "192.168.1.50".to_string(),
@@ -798,6 +804,9 @@ mod tests {
                 is_gateway: false,
                 interface_index: 1,
                 vendor: None,
+                display_name: None,
+                dhcp_host: None,
+                is_randomized_mac: false,
             },
             ArpNeighborEntry {
                 ip: "192.168.1.10".to_string(),
@@ -806,6 +815,9 @@ mod tests {
                 is_gateway: false,
                 interface_index: 1,
                 vendor: None,
+                display_name: None,
+                dhcp_host: None,
+                is_randomized_mac: false,
             },
         ];
 

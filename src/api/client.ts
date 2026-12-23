@@ -499,3 +499,20 @@ export async function setWatchdogToastEnabled(
     body: JSON.stringify({ toast_enabled: toastEnabled }),
   });
 }
+
+export const MICROSOFT_STORE_WEB_URL =
+  "https://apps.microsoft.com/detail/9NFLDWLSMKF4";
+
+export async function openMicrosoftStoreReview(): Promise<void> {
+  if (isTauri()) {
+    await invoke("open_microsoft_store_review");
+    return;
+  }
+  try {
+    await apiRequest<{ ok: boolean }>("/api/open-store-review", {
+      method: "POST",
+    });
+  } catch {
+    window.open(MICROSOFT_STORE_WEB_URL, "_blank", "noopener,noreferrer");
+  }
+}

@@ -685,6 +685,19 @@ export interface HostsFileEntry {
   reason: string | null;
 }
 
+export interface WatchdogHostContext {
+  ip: string | null;
+  mac: string | null;
+  display_name: string | null;
+  custom_name: string | null;
+  dhcp_host: string | null;
+  hostname: string | null;
+  vendor: string | null;
+  category: string | null;
+  trust_status: string | null;
+  is_randomized_mac?: boolean;
+}
+
 export interface ArpNeighborEntry {
   ip: string;
   mac: string;
@@ -692,6 +705,9 @@ export interface ArpNeighborEntry {
   is_gateway: boolean;
   interface_index: number;
   vendor: string | null;
+  display_name?: string | null;
+  dhcp_host?: string | null;
+  is_randomized_mac?: boolean;
 }
 
 export interface ArpDuplicateMac {
@@ -822,6 +838,8 @@ export interface WatchdogAlert {
   acknowledged: boolean;
   ignored: boolean;
   active: boolean;
+  hosts?: WatchdogHostContext[];
+  likely_causes?: string[];
 }
 
 export interface WatchdogIgnoreRule {

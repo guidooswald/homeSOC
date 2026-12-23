@@ -820,6 +820,21 @@ pub struct WatchdogBaselineSnapshot {
     pub upnp_mappings: Vec<UpnpMappingKey>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct WatchdogHostContext {
+    pub ip: Option<String>,
+    pub mac: Option<String>,
+    pub display_name: Option<String>,
+    pub custom_name: Option<String>,
+    pub dhcp_host: Option<String>,
+    pub hostname: Option<String>,
+    pub vendor: Option<String>,
+    pub category: Option<String>,
+    pub trust_status: Option<String>,
+    #[serde(default)]
+    pub is_randomized_mac: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArpNeighborEntry {
     pub ip: String,
@@ -828,6 +843,12 @@ pub struct ArpNeighborEntry {
     pub is_gateway: bool,
     pub interface_index: u32,
     pub vendor: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub dhcp_host: Option<String>,
+    #[serde(default)]
+    pub is_randomized_mac: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -970,6 +991,10 @@ pub struct WatchdogAlert {
     pub acknowledged: bool,
     pub ignored: bool,
     pub active: bool,
+    #[serde(default)]
+    pub hosts: Vec<WatchdogHostContext>,
+    #[serde(default)]
+    pub likely_causes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

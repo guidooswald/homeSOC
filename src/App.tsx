@@ -26,6 +26,7 @@ import {
   ignoreWatchdogAlert,
   importInventory,
   listInterfaces,
+  openMicrosoftStoreReview,
   probeWatchdogDhcp,
   refreshWatchdog,
   removeWatchdogIgnore,
@@ -1641,6 +1642,11 @@ export function App() {
         runtimeMode={runtimeMode}
         theme={theme}
         onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "bright" : "dark"))}
+        onRateApp={() => {
+          void openMicrosoftStoreReview().catch((err) =>
+            setError(err instanceof Error ? err.message : String(err))
+          );
+        }}
         activeView={activeView}
         onSelectView={setActiveView}
         processCount={processSnapshot?.processes.length ?? 0}
@@ -1727,6 +1733,7 @@ export function App() {
       ) : activeView === "watchdog" ? (
         <WatchdogView
           snapshot={watchdogSnapshot}
+          devices={devices}
           error={watchdogError}
           refreshing={watchdogRefreshing}
           upnpRefreshing={watchdogUpnpRefreshing}

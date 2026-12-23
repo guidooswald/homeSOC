@@ -8,7 +8,7 @@ use std::fs;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -17,9 +17,12 @@ use crate::baseline;
 use crate::dhcp_sniffer::DhcpMonitor;
 use crate::models::{
     ArpGuardState, DeleteUpnpMappingRequest, DhcpGuardState, DhcpProbeResult, DnsGuardState,
-    DnsVerifyResult, ObservedDhcpServer, UpnpIgdState, UpnpMappingKey, WatchdogAlert,
-    WatchdogBaselineSnapshot, WatchdogIgnoreRule, WatchdogSettings, WatchdogSnapshot,
+    DnsVerifyResult, ObservedDhcpServer, TrustStatus, UpnpIgdState, UpnpMappingKey, WatchdogAlert,
+    WatchdogBaselineSnapshot, WatchdogHostContext, WatchdogIgnoreRule, WatchdogSettings,
+    WatchdogSnapshot,
 };
+use crate::scanner::oui::lookup_mac;
+use crate::store::InventoryStore;
 
 const ALERTS_FILENAME: &str = "watchdog_alerts.json";
 const MAX_ALERTS: usize = 200;
@@ -42,6 +45,8 @@ struct PendingAlert {
     severity: String,
     title: String,
     detail: String,
+    hosts: Vec<WatchdogHostContext>,
+    likely_causes: Vec<String>,
 }
 
 struct WatchdogInner {
@@ -61,6 +66,9 @@ struct WatchdogInner {
     settings: WatchdogSettings,
     last_toast_by_fp: HashMap<String, Instant>,
     next_alert_seq: u64,
+    cached_hosts_mtime: Option<(Option<SystemTime>, Option<SystemTime>)>,
+    hosts_by_mac: HashMap<String, WatchdogHostContext>,
+    hosts_by_ip: HashMap<String, WatchdogHostContext>,
 }
 
 pub struct WatchdogEngine {
@@ -105,6 +113,196 @@ fn sev_rank(sev: &str) -> u8 {
         "high" => 0,
         "warning" => 1,
         _ => 2,
+    }
+}
+
+fn normalize_mac(raw: &str) -> String {
+    raw.trim().replace('-', ":").to_ascii_uppercase()
+}
+
+fn trust_status_label(status: TrustStatus) -> String {
+    match status {
+        TrustStatus::Safe => "safe",
+        TrustStatus::Unknown => "unknown",
+        TrustStatus::Suspicious => "suspicious",
+        TrustStatus::Untrusted => "untrusted",
+    }
+    .to_string()
+}
+
+fn file_mtime(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).ok().and_then(|m| m.modified().ok())
+}
+
+fn load_host_maps(data_dir: &Path) -> (HashMap<String, WatchdogHostContext>, HashMap<String, WatchdogHostContext>) {
+    let mut by_mac: HashMap<String, WatchdogHostContext> = HashMap::new();
+    let mut by_ip: HashMap<String, WatchdogHostContext> = HashMap::new();
+
+    if let Ok(store) = InventoryStore::load_from_dir(data_dir) {
+        for rec in store.all_records() {
+            let mac = rec
+                .last_mac
+                .as_deref()
+                .map(normalize_mac)
+                .filter(|s| !s.is_empty());
+            let (vendor, is_laa) = mac
+                .as_deref()
+                .map(lookup_mac)
+                .unwrap_or((None, false));
+            let ctx = WatchdogHostContext {
+                ip: rec.last_ip.clone(),
+                mac: mac.clone(),
+                display_name: rec.custom_name.clone().or_else(|| rec.last_display_name.clone()),
+                custom_name: rec.custom_name.clone(),
+                dhcp_host: None,
+                hostname: None,
+                vendor: rec.last_vendor.clone().or(vendor),
+                category: rec.custom_category.clone(),
+                trust_status: Some(trust_status_label(rec.trust_status)),
+                is_randomized_mac: is_laa,
+            };
+            if let Some(m) = mac {
+                by_mac.insert(m, ctx.clone());
+            }
+            if let Some(ip) = rec.last_ip.clone().filter(|s| !s.trim().is_empty()) {
+                by_ip.insert(ip, ctx);
+            }
+        }
+
+        if let Ok(Some(scan)) = InventoryStore::load_last_scan(data_dir, &store) {
+            for d in scan.devices {
+                let mac = d
+                    .mac
+                    .as_deref()
+                    .map(normalize_mac)
+                    .filter(|s| !s.is_empty());
+                let dhcp_host = d
+                    .dhcp
+                    .as_ref()
+                    .and_then(|f| f.hostname.clone())
+                    .filter(|s| !s.trim().is_empty());
+                let ctx = WatchdogHostContext {
+                    ip: Some(d.ip.clone()),
+                    mac: mac.clone(),
+                    display_name: Some(d.display_name.clone()).filter(|s| !s.trim().is_empty()),
+                    custom_name: d.custom_name.clone().filter(|s| !s.trim().is_empty()),
+                    dhcp_host,
+                    hostname: d
+                        .hostname
+                        .clone()
+                        .or_else(|| d.mdns_hostname.clone())
+                        .or_else(|| d.netbios.as_ref().and_then(|n| n.computer_name.clone())),
+                    vendor: d.vendor.clone(),
+                    category: Some(d.device_category.clone()).filter(|s| !s.trim().is_empty()),
+                    trust_status: Some(trust_status_label(d.trust_status)),
+                    is_randomized_mac: d.is_randomized_mac,
+                };
+                if let Some(m) = mac {
+                    by_mac.insert(m, ctx.clone());
+                }
+                if !d.ip.trim().is_empty() {
+                    by_ip.insert(d.ip, ctx);
+                }
+            }
+        }
+    }
+
+    (by_mac, by_ip)
+}
+
+fn has_useful_host_info(ctx: &WatchdogHostContext) -> bool {
+    ctx.display_name.is_some()
+        || ctx.custom_name.is_some()
+        || ctx.dhcp_host.is_some()
+        || ctx.hostname.is_some()
+        || ctx.vendor.is_some()
+        || ctx.category.is_some()
+        || ctx.trust_status.is_some()
+        || ctx.is_randomized_mac
+}
+
+fn format_host_summary(ctx: &WatchdogHostContext) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(name) = ctx.custom_name.as_deref().or(ctx.display_name.as_deref()) {
+        if !name.trim().is_empty() {
+            parts.push(name.to_string());
+        }
+    }
+    if let Some(dhcp) = ctx.dhcp_host.as_deref() {
+        if !dhcp.trim().is_empty() {
+            parts.push(format!("DHCP_Host: {dhcp}"));
+        }
+    } else if let Some(hn) = ctx.hostname.as_deref() {
+        if !hn.trim().is_empty() && ctx.display_name.as_deref() != Some(hn) {
+            parts.push(format!("Host: {hn}"));
+        }
+    }
+    if ctx.is_randomized_mac {
+        parts.push("LAA/Randomized MAC".to_string());
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+fn ipv4_slash24_prefix(ip_str: &str) -> Option<[u8; 3]> {
+    let ip: Ipv4Addr = ip_str.trim().parse().ok()?;
+    let o = ip.octets();
+    Some([o[0], o[1], o[2]])
+}
+
+pub fn dup_mac_likely_causes(
+    ips: &[String],
+    touches_gw: bool,
+    is_laa: bool,
+    host_name: Option<&str>,
+) -> Vec<String> {
+    if touches_gw {
+        return vec![
+            "Possible ARP spoofing / MITM attack: a device is claiming both your gateway IP and another LAN address.".to_string(),
+            "Benign possibility: a dual-IP router, mesh node, or VRRP/HSRP virtual IP legitimately owns multiple addresses on one MAC.".to_string(),
+        ];
+    }
+
+    let prefixes: HashSet<[u8; 3]> = ips.iter().filter_map(|ip| ipv4_slash24_prefix(ip)).collect();
+    let cross_subnet = prefixes.len() >= 2;
+    let has_docker_or_172 = ips.iter().any(|ip| {
+        ip.parse::<Ipv4Addr>()
+            .is_ok_and(|v4| v4.octets()[0] == 172 && (16..=31).contains(&v4.octets()[1]))
+    });
+
+    if cross_subnet {
+        let mut causes = Vec::new();
+        let who = host_name.unwrap_or("this device");
+        causes.push(format!(
+            "On-device VPN / local ad-blocker tunnel (e.g. AdGuard for Android, WireGuard, Tailscale) or Work Profile on {who} exposing a secondary private IP alongside its Wi-Fi LAN IP."
+        ));
+        causes.push(
+            "Stale ARP cache after roaming: the device previously held an IP on another subnet and Windows still holds that old entry beside the current LAN IP."
+                .to_string(),
+        );
+        if is_laa {
+            causes.push(
+                "Randomized (LAA) MAC confirms this is likely a mobile phone/tablet. Regular 4G/5G cellular data does NOT use Wi-Fi ARP, though Wi-Fi Calling, VPN tunnels, or hotspot handoffs can leave a secondary private IP."
+                    .to_string(),
+            );
+        }
+        if has_docker_or_172 {
+            causes.push(
+                "172.16–172.31.x.x is commonly used by Docker/container bridges, mobile carrier NAT/VPN tunnels, or local proxy apps — if this is your trusted phone/host, verify the ARP state or click [IGNORE]."
+                    .to_string(),
+            );
+        } else {
+            causes.push(
+                "Proxy ARP on a router/extender or a dual-homed host/VM forwarding traffic for multiple subnets behind a single MAC."
+                    .to_string(),
+            );
+        }
+        causes
+    } else {
+        vec![
+            "Recent DHCP lease renewal: Windows kept a STALE ARP entry for the device's previous IP on the same subnet alongside its new IP.".to_string(),
+            "VM, Docker bridge, or dual-IP network interface legitimately sharing one MAC address.".to_string(),
+            "If this host is unknown or untrusted, investigate for potential ARP spoofing impersonating another LAN device.".to_string(),
+        ]
     }
 }
 
@@ -208,8 +406,70 @@ impl WatchdogEngine {
                 settings: persisted.settings,
                 last_toast_by_fp: HashMap::new(),
                 next_alert_seq,
+                cached_hosts_mtime: None,
+                hosts_by_mac: HashMap::new(),
+                hosts_by_ip: HashMap::new(),
             }),
         })
+    }
+
+    pub fn invalidate_host_cache(&self) {
+        if let Ok(mut inner) = self.inner.write() {
+            inner.cached_hosts_mtime = None;
+        }
+    }
+
+    fn ensure_host_cache_fresh(&self, inner: &mut WatchdogInner) {
+        let inv_mtime = file_mtime(&self.data_dir.join("inventory.json"));
+        let scan_mtime = file_mtime(&self.data_dir.join("last_scan.json"));
+        let key = (inv_mtime, scan_mtime);
+        if inner.cached_hosts_mtime == Some(key) {
+            return;
+        }
+        let (by_mac, by_ip) = load_host_maps(&self.data_dir);
+        inner.hosts_by_mac = by_mac;
+        inner.hosts_by_ip = by_ip;
+        inner.cached_hosts_mtime = Some(key);
+    }
+
+    fn resolve_host_context(
+        &self,
+        inner: &WatchdogInner,
+        mac: Option<&str>,
+        ip: Option<&str>,
+    ) -> WatchdogHostContext {
+        let norm_mac = mac.map(normalize_mac).filter(|s| !s.is_empty());
+        let mut ctx = norm_mac
+            .as_deref()
+            .and_then(|m| inner.hosts_by_mac.get(m))
+            .or_else(|| ip.and_then(|i| inner.hosts_by_ip.get(i)))
+            .cloned()
+            .unwrap_or_default();
+
+        if ctx.ip.is_none() {
+            ctx.ip = ip.map(str::to_string);
+        }
+        if ctx.mac.is_none() {
+            ctx.mac = norm_mac.clone();
+        }
+        if let Some(m) = norm_mac.as_deref() {
+            let (vendor, is_laa) = lookup_mac(m);
+            if ctx.vendor.is_none() {
+                ctx.vendor = vendor;
+            }
+            if is_laa {
+                ctx.is_randomized_mac = true;
+            }
+        }
+        if let Some(dhcp) = self.dhcp_monitor.lookup(norm_mac.as_deref(), ip) {
+            if ctx.dhcp_host.is_none() {
+                ctx.dhcp_host = dhcp.hostname.filter(|s| !s.trim().is_empty());
+            }
+            if ctx.display_name.is_none() {
+                ctx.display_name = dhcp.device_guess.filter(|s| !s.trim().is_empty());
+            }
+        }
+        ctx
     }
 
     pub fn sync_baseline_from_disk(&self) {
@@ -308,6 +568,14 @@ impl WatchdogEngine {
                 existing.severity = p.severity.clone();
                 existing.title = p.title.clone();
                 existing.detail = p.detail.clone();
+                if existing.hosts != p.hosts {
+                    existing.hosts = p.hosts.clone();
+                    dirty = true;
+                }
+                if existing.likely_causes != p.likely_causes {
+                    existing.likely_causes = p.likely_causes.clone();
+                    dirty = true;
+                }
                 existing.last_seen = now.clone();
                 existing.occurrences = existing.occurrences.saturating_add(1);
                 existing.active = true;
@@ -346,6 +614,8 @@ impl WatchdogEngine {
                     acknowledged: false,
                     ignored: is_ignored,
                     active: true,
+                    hosts: p.hosts,
+                    likely_causes: p.likely_causes,
                 });
                 dirty = true;
                 if allow_toast
@@ -390,6 +660,7 @@ impl WatchdogEngine {
                 };
                 let allow_toast = inner.bootstrapped;
                 inner.last_fast_tick = Some(probe.checked_at.clone());
+                self.ensure_host_cache_fresh(&mut inner);
 
                 // Auto-learn initial baseline if no saved baseline exists yet
                 if inner.saved_baseline.is_none() && inner.session_baseline.is_none() {
@@ -478,14 +749,25 @@ impl WatchdogEngine {
                     let same_gw = exp_gw_ip.as_deref().is_none_or(|e| e == gw_ip);
                     if same_gw && !cur_mac.eq_ignore_ascii_case(exp_mac) {
                         arp_status = "alert";
+                        let ctx = self.resolve_host_context(&inner, Some(cur_mac), Some(gw_ip));
+                        let host_note = format_host_summary(&ctx)
+                            .map(|s| format!(" Matched host: {s}."))
+                            .unwrap_or_default();
+                        let hosts = has_useful_host_info(&ctx).then_some(ctx).into_iter().collect();
                         pending.push(PendingAlert {
                             fingerprint: format!("arp:gateway_mac:{gw_ip}"),
                             category: "arp".to_string(),
                             severity: "high".to_string(),
                             title: format!("Gateway MAC changed on {gw_ip}"),
                             detail: format!(
-                                "Expected {exp_mac}, now seeing {cur_mac}. Possible ARP spoofing / MITM attack on the LAN."
+                                "Expected {exp_mac}, now seeing {cur_mac}. Possible ARP spoofing / MITM attack on the LAN.{host_note}"
                             ),
+                            hosts,
+                            likely_causes: vec![
+                                "ARP spoofing / man-in-the-middle attack impersonating your router on the LAN.".to_string(),
+                                "Router replacement, firmware MAC randomization, or mesh AP failover.".to_string(),
+                                "You connected to a different Wi-Fi/LAN that uses the same gateway IP (click [=] SET_BASELINE if expected).".to_string(),
+                            ],
                         });
                     }
                 }
@@ -500,6 +782,37 @@ impl WatchdogEngine {
                     } else if arp_status == "ok" {
                         arp_status = "warning";
                     }
+                    let mut ctx = self.resolve_host_context(
+                        &inner,
+                        Some(&dup.mac),
+                        dup.ips.first().map(String::as_str),
+                    );
+                    if !has_useful_host_info(&ctx) {
+                        for ip_cand in &dup.ips {
+                            let alt = self.resolve_host_context(&inner, Some(&dup.mac), Some(ip_cand));
+                            if has_useful_host_info(&alt) {
+                                ctx = alt;
+                                break;
+                            }
+                        }
+                    }
+                    let host_summary = format_host_summary(&ctx);
+                    let display_for_cause = ctx
+                        .custom_name
+                        .as_deref()
+                        .or(ctx.display_name.as_deref())
+                        .or(ctx.dhcp_host.as_deref());
+                    let likely_causes = dup_mac_likely_causes(
+                        &dup.ips,
+                        touches_gw,
+                        ctx.is_randomized_mac,
+                        display_for_cause,
+                    );
+                    let detail_suffix = host_summary
+                        .as_deref()
+                        .map(|s| format!(" Host: {s}."))
+                        .unwrap_or_default();
+                    let hosts = has_useful_host_info(&ctx).then_some(ctx).into_iter().collect();
                     pending.push(PendingAlert {
                         fingerprint: format!("arp:dup_mac:{}", dup.mac),
                         category: "arp".to_string(),
@@ -510,11 +823,14 @@ impl WatchdogEngine {
                             format!("Duplicate MAC {} claims {} IPs", dup.mac, dup.ips.len())
                         },
                         detail: format!(
-                            "MAC {} ({}) is mapped to multiple IPv4 addresses: {}.",
+                            "MAC {} ({}) is mapped to multiple IPv4 addresses: {}.{}",
                             dup.mac,
                             dup.vendor.as_deref().unwrap_or("Unknown vendor"),
-                            dup.ips.join(", ")
+                            dup.ips.join(", "),
+                            detail_suffix
                         ),
+                        hosts,
+                        likely_causes,
                     });
                 }
 
@@ -529,6 +845,13 @@ impl WatchdogEngine {
                     && cur_dns_sorted != exp_dns_sorted
                 {
                     let iface_label = cur_iface.as_deref().unwrap_or("primary");
+                    let dns_hosts: Vec<WatchdogHostContext> = cur_dns
+                        .iter()
+                        .filter_map(|ip| {
+                            let c = self.resolve_host_context(&inner, None, Some(ip));
+                            has_useful_host_info(&c).then_some(c)
+                        })
+                        .collect();
                     if probe.vpn_active {
                         pending.push(PendingAlert {
                             fingerprint: format!("dns:servers_changed:{iface_label}"),
@@ -541,6 +864,10 @@ impl WatchdogEngine {
                                 cur_dns.join(", "),
                                 probe.vpn_interfaces.join(", ")
                             ),
+                            hosts: dns_hosts,
+                            likely_causes: vec![
+                                "VPN client (e.g. WireGuard, OpenVPN, Tailscale) redirected DNS to its private resolver.".to_string(),
+                            ],
                         });
                     } else {
                         dns_status = "alert";
@@ -554,6 +881,12 @@ impl WatchdogEngine {
                                 exp_dns.join(", "),
                                 cur_dns.join(", ")
                             ),
+                            hosts: dns_hosts,
+                            likely_causes: vec![
+                                "Router/ISP updated DHCP DNS settings or you switched to a different network.".to_string(),
+                                "A local DNS proxy/ad-blocker or VPN client changed adapter DNS without a tunnel adapter.".to_string(),
+                                "Possible DNS hijacking — click [VERIFY DNS] to compare against Cloudflare/Quad9 DoH.".to_string(),
+                            ],
                         });
                     }
                 }
@@ -575,6 +908,11 @@ impl WatchdogEngine {
                                 &cur_sha[..cur_sha.len().min(12)],
                                 probe.hosts_entries.len()
                             ),
+                            hosts: Vec::new(),
+                            likely_causes: vec![
+                                "Local developer tools (Docker Desktop, WSL, Local/Valet) or system-level ad blockers updated hosts entries.".to_string(),
+                                "Malware or unwanted software adding static domain overrides — inspect the entries in [+] SHOW HOSTS.".to_string(),
+                            ],
                         });
                     }
                 }
@@ -592,6 +930,11 @@ impl WatchdogEngine {
                             entry.ip,
                             entry.reason.as_deref().unwrap_or("Unexpected redirect")
                         ),
+                        hosts: Vec::new(),
+                        likely_causes: vec![
+                            "Possible phishing/update-blocking redirect tampering with Windows name resolution.".to_string(),
+                            "Intentional manual override or local proxy test — click [IGNORE] only if you recognize the target IP.".to_string(),
+                        ],
                     });
                 }
 
@@ -601,6 +944,8 @@ impl WatchdogEngine {
                     if cur_s != exp_s {
                         dhcp_status = "alert";
                         let iface_label = cur_iface.as_deref().unwrap_or("primary");
+                        let ctx = self.resolve_host_context(&inner, None, Some(cur_s));
+                        let hosts = has_useful_host_info(&ctx).then_some(ctx).into_iter().collect();
                         pending.push(PendingAlert {
                             fingerprint: format!("dhcp:adapter_changed:{iface_label}"),
                             category: "dhcp".to_string(),
@@ -609,6 +954,11 @@ impl WatchdogEngine {
                             detail: format!(
                                 "Adapter DHCPv4 server changed from {exp_s} to {cur_s}. Possible rogue DHCP server."
                             ),
+                            hosts,
+                            likely_causes: vec![
+                                "A second router, Wi-Fi extender, NAS, or Pi-hole/AdGuard Home enabled DHCP on the same subnet.".to_string(),
+                                "Possible rogue DHCP server attack attempting to hand out a malicious gateway or DNS.".to_string(),
+                            ],
                         });
                     }
                 }
@@ -645,18 +995,41 @@ impl WatchdogEngine {
 
                 for srv in observed_list.iter().filter(|s| !s.expected) {
                     dhcp_status = "alert";
+                    let ctx = self.resolve_host_context(&inner, None, Some(&srv.server_ip));
+                    let host_note = format_host_summary(&ctx)
+                        .map(|s| format!(" Host: {s}."))
+                        .unwrap_or_default();
+                    let hosts = has_useful_host_info(&ctx).then_some(ctx).into_iter().collect();
                     pending.push(PendingAlert {
                         fingerprint: format!("dhcp:rogue_server:{}", srv.server_ip),
                         category: "dhcp".to_string(),
                         severity: "high".to_string(),
                         title: format!("Rogue DHCP server detected: {}", srv.server_ip),
                         detail: format!(
-                            "Observed unauthorized DHCP server {} via {} (expected {}).",
+                            "Observed unauthorized DHCP server {} via {} (expected {}).{}",
                             srv.server_ip,
                             srv.source,
-                            exp_dhcp.as_deref().unwrap_or("none")
+                            exp_dhcp.as_deref().unwrap_or("none"),
+                            host_note
                         ),
+                        hosts,
+                        likely_causes: vec![
+                            "Another router, access point, mesh node, or NAS/Pi-hole on your LAN has DHCP accidentally enabled.".to_string(),
+                            "Potential rogue DHCP attack attempting to hijack network leases/DNS.".to_string(),
+                        ],
                     });
+                }
+
+                // Enrich ARP neighbor rows with host list / DHCP metadata
+                let mut enriched_neighbors = probe.neighbors;
+                for n in &mut enriched_neighbors {
+                    let ctx = self.resolve_host_context(&inner, Some(&n.mac), Some(&n.ip));
+                    n.display_name = ctx.custom_name.or(ctx.display_name);
+                    n.dhcp_host = ctx.dhcp_host;
+                    n.is_randomized_mac = ctx.is_randomized_mac;
+                    if n.vendor.is_none() {
+                        n.vendor = ctx.vendor;
+                    }
                 }
 
                 // Update module states
@@ -668,9 +1041,9 @@ impl WatchdogEngine {
                     gateway_mac: probe.gateway_mac,
                     expected_gateway_mac: exp_gw_mac,
                     baseline_source: base_src,
-                    neighbor_count: probe.neighbors.len(),
+                    neighbor_count: enriched_neighbors.len(),
                     duplicate_macs: probe.duplicate_macs,
-                    neighbors: probe.neighbors,
+                    neighbors: enriched_neighbors,
                     status: arp_status.to_string(),
                 };
 
@@ -770,6 +1143,7 @@ impl WatchdogEngine {
             let has_baseline = Self::effective_baseline(&inner).0.is_some();
 
             let mut pending = Vec::new();
+            self.ensure_host_cache_fresh(&mut inner);
             for m in &mut upnp_state.mappings {
                 let key = UpnpMappingKey {
                     protocol: m.protocol.clone(),
@@ -778,6 +1152,13 @@ impl WatchdogEngine {
                     internal_port: m.internal_port,
                 };
                 m.is_new_vs_baseline = has_baseline && !base_keys.contains(&key);
+
+                let ctx = self.resolve_host_context(&inner, None, Some(&m.internal_client));
+                let host_note = format_host_summary(&ctx)
+                    .map(|s| format!(" Target host: {s}."))
+                    .unwrap_or_default();
+                let hosts: Vec<WatchdogHostContext> =
+                    has_useful_host_info(&ctx).then_some(ctx).into_iter().collect();
 
                 if m.is_new_vs_baseline {
                     pending.push(PendingAlert {
@@ -789,11 +1170,17 @@ impl WatchdogEngine {
                             m.protocol, m.external_port, m.internal_client, m.internal_port
                         ),
                         detail: format!(
-                            "Description: '{}' (lease {}s). {}",
+                            "Description: '{}' (lease {}s). {}{}",
                             if m.description.is_empty() { "unnamed" } else { &m.description },
                             m.lease_duration_secs,
-                            m.risk_reason.as_deref().unwrap_or("Not present in saved baseline.")
+                            m.risk_reason.as_deref().unwrap_or("Not present in saved baseline."),
+                            host_note
                         ),
+                        hosts,
+                        likely_causes: vec![
+                            "A game console, P2P/BitTorrent client, media server (Plex/Jellyfin), or smart-home app requested inbound access via UPnP.".to_string(),
+                            "Unauthorized IoT device or malware exposing an internal port to the internet — click [DELETE] if unrecognized.".to_string(),
+                        ],
                     });
                 } else if m.is_risky_port {
                     pending.push(PendingAlert {
@@ -804,10 +1191,18 @@ impl WatchdogEngine {
                             "Risky UPnP forward: {} :{} → {}:{}",
                             m.protocol, m.external_port, m.internal_client, m.internal_port
                         ),
-                        detail: m
-                            .risk_reason
-                            .clone()
-                            .unwrap_or_else(|| "Exposes a sensitive port to the internet.".to_string()),
+                        detail: format!(
+                            "{}{}",
+                            m.risk_reason
+                                .clone()
+                                .unwrap_or_else(|| "Exposes a sensitive port to the internet.".to_string()),
+                            host_note
+                        ),
+                        hosts,
+                        likely_causes: vec![
+                            "Sensitive remote-admin or database service is reachable from the public internet through UPnP.".to_string(),
+                            "Consider disabling UPnP on your router or clicking [DELETE] to remove this rule.".to_string(),
+                        ],
                     });
                 }
             }
@@ -872,6 +1267,11 @@ impl WatchdogEngine {
                         res.nxdomain_ips.join(", "),
                         res.doh_provider
                     ),
+                    hosts: Vec::new(),
+                    likely_causes: vec![
+                        "Captive portal (hotel/public Wi-Fi), ISP search-redirect DNS, or a local DNS sinkhole.".to_string(),
+                        "Active UDP/53 DNS hijacking — consider enabling DNS-over-HTTPS (DoH) in Windows settings.".to_string(),
+                    ],
                 });
             }
             for item in res.checks.iter().filter(|c| !c.matched && !c.doh_ips.is_empty()) {
@@ -887,6 +1287,11 @@ impl WatchdogEngine {
                         item.doh_ips.join(", "),
                         item.note
                     ),
+                    hosts: Vec::new(),
+                    likely_causes: vec![
+                        "Local DNS filter (Pi-hole / AdGuard Home) or ISP transparently intercepting DNS responses.".to_string(),
+                        "Captive portal or active DNS spoofing/hijacking on the path — try enabling encrypted DoH.".to_string(),
+                    ],
                 });
             }
 
@@ -1147,4 +1552,41 @@ pub fn start_watchdog_monitor(engine: Arc<WatchdogEngine>) {
             upnp_engine.trigger_upnp_refresh().await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generates_cross_subnet_dup_mac_causes_with_adguard_and_laa() {
+        let ips = vec!["172.18.11.218".to_string(), "192.168.1.222".to_string()];
+        let causes = dup_mac_likely_causes(&ips, false, true, Some("Pixel 8 Pro"));
+        let joined = causes.join(" ");
+        assert!(joined.contains("AdGuard"), "expected AdGuard explanation: {joined}");
+        assert!(joined.contains("Pixel 8 Pro"), "expected device name: {joined}");
+        assert!(joined.contains("4G/5G"), "expected cellular clarification: {joined}");
+        assert!(joined.contains("172.16–172.31"), "expected 172.x note: {joined}");
+    }
+
+    #[test]
+    fn deserializes_legacy_watchdog_alert_without_hosts_or_causes() {
+        let raw = r#"{
+            "id": "wd-1",
+            "fingerprint": "arp:dup_mac:62:9D:A2:EC:CA:C5",
+            "category": "arp",
+            "severity": "warning",
+            "title": "Duplicate MAC",
+            "detail": "test",
+            "first_seen": "2026-12-22T17:00:00Z",
+            "last_seen": "2026-12-22T18:00:00Z",
+            "occurrences": 3,
+            "acknowledged": false,
+            "ignored": false,
+            "active": true
+        }"#;
+        let parsed: WatchdogAlert = serde_json::from_str(raw).expect("legacy alert should load");
+        assert!(parsed.hosts.is_empty());
+        assert!(parsed.likely_causes.is_empty());
+    }
 }

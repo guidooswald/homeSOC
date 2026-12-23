@@ -16,6 +16,7 @@ interface HeaderBarProps {
   runtimeMode: RuntimeMode;
   theme: AppTheme;
   onToggleTheme: () => void;
+  onRateApp: () => void;
   activeView: ActiveView;
   onSelectView: (view: ActiveView) => void;
   processCount: number;
@@ -49,6 +50,7 @@ export function HeaderBar({
   runtimeMode,
   theme,
   onToggleTheme,
+  onRateApp,
   activeView,
   onSelectView,
   processCount,
@@ -180,6 +182,16 @@ export function HeaderBar({
         </div>
 
         <div className="tui-session-right">
+          <TuiTooltip {...FIELD_EXPLANATIONS.rateStore}>
+            <button
+              type="button"
+              className="theme-toggle-btn rate-store-btn"
+              onClick={onRateApp}
+              aria-label="Rate HomeSOC in Microsoft Store"
+            >
+              [★ RATE]
+            </button>
+          </TuiTooltip>
           <TuiTooltip {...FIELD_EXPLANATIONS.themeToggle}>
             <button
               type="button"

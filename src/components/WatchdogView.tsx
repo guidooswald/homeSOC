@@ -1,8 +1,10 @@
 import { useState } from "react";
 import {
   DeleteUpnpMappingRequest,
+  DeviceInfo,
   DhcpProbeResult,
   DnsVerifyResult,
+  WatchdogHostContext,
   WatchdogSnapshot,
 } from "../types/network";
 import { FIELD_EXPLANATIONS } from "../utils/explanations";
@@ -12,6 +14,7 @@ type AlertTab = "active" | "all" | "ignored";
 
 interface WatchdogViewProps {
   snapshot: WatchdogSnapshot | null;
+  devices: DeviceInfo[];
   error: string | null;
   refreshing: boolean;
   upnpRefreshing: boolean;
@@ -58,8 +61,37 @@ function statusPillLabel(status: string): string {
   return "OK";
 }
 
+function normMac(mac: string | null | undefined): string {
+  return (mac ?? "").trim().replace(/-/g, ":").toUpperCase();
+}
+
+function mergeHostWithDevices(
+  ctx: WatchdogHostContext,
+  devicesByMac: Map<string, DeviceInfo>,
+  devicesByIp: Map<string, DeviceInfo>
+): WatchdogHostContext {
+  const macKey = normMac(ctx.mac);
+  const live =
+    (macKey ? devicesByMac.get(macKey) : undefined) ??
+    (ctx.ip ? devicesByIp.get(ctx.ip) : undefined);
+  if (!live) return ctx;
+  return {
+    ip: ctx.ip ?? live.ip,
+    mac: ctx.mac ?? live.mac,
+    custom_name: live.custom_name ?? ctx.custom_name,
+    display_name: live.custom_name ?? live.display_name ?? ctx.display_name,
+    dhcp_host: live.dhcp?.hostname ?? ctx.dhcp_host,
+    hostname: live.hostname ?? live.mdns_hostname ?? ctx.hostname,
+    vendor: live.vendor ?? ctx.vendor,
+    category: live.device_category ?? ctx.category,
+    trust_status: live.trust_status ?? ctx.trust_status,
+    is_randomized_mac: live.is_randomized_mac || ctx.is_randomized_mac,
+  };
+}
+
 export function WatchdogView({
   snapshot,
+  devices,
   error,
   refreshing,
   upnpRefreshing,
@@ -82,6 +114,14 @@ export function WatchdogView({
   const [showIgnoreRules, setShowIgnoreRules] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const devicesByMac = new Map<string, DeviceInfo>();
+  const devicesByIp = new Map<string, DeviceInfo>();
+  for (const d of devices) {
+    const m = normMac(d.mac);
+    if (m) devicesByMac.set(m, d);
+    if (d.ip) devicesByIp.set(d.ip, d);
+  }
 
   const alerts = snapshot?.alerts ?? [];
   const visibleAlerts = alerts.filter((a) => {
@@ -262,6 +302,63 @@ export function WatchdogView({
                     <strong className="wd-alert-title">{alert.title}</strong>
                   </div>
                   <div className="wd-alert-detail">{alert.detail}</div>
+                  {(() => {
+                    const mergedHosts = (alert.hosts ?? []).map((h) =>
+                      mergeHostWithDevices(h, devicesByMac, devicesByIp)
+                    );
+                    if (mergedHosts.length === 0) return null;
+                    return (
+                      <div className="wd-host-chips">
+                        {mergedHosts.map((h, idx) => {
+                          const label = h.custom_name || h.display_name;
+                          return (
+                            <span key={`${h.mac ?? h.ip ?? idx}`} className="wd-host-chip-group">
+                              {label && (
+                                <span className="wd-host-chip">
+                                  HOST: <strong>{label}</strong>
+                                </span>
+                              )}
+                              {h.dhcp_host && (
+                                <span className="wd-host-chip mono">
+                                  DHCP_HOST: <strong>{h.dhcp_host}</strong>
+                                </span>
+                              )}
+                              {!h.dhcp_host && h.hostname && h.hostname !== label && (
+                                <span className="wd-host-chip mono">
+                                  HOSTNAME: <strong>{h.hostname}</strong>
+                                </span>
+                              )}
+                              {h.category && (
+                                <span className="wd-host-chip">
+                                  CAT: {h.category}
+                                </span>
+                              )}
+                              {h.trust_status && (
+                                <span className={`wd-host-chip trust-${h.trust_status}`}>
+                                  TRUST: {h.trust_status.toUpperCase()}
+                                </span>
+                              )}
+                              {h.is_randomized_mac && (
+                                <span className="wd-host-chip laa">
+                                  LAA / RANDOMIZED
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                  {(alert.likely_causes?.length ?? 0) > 0 && (
+                    <div className="wd-causes-box">
+                      <div className="wd-causes-title">POSSIBLE EXPLANATIONS:</div>
+                      <ul className="wd-causes-list">
+                        {alert.likely_causes!.map((cause, idx) => (
+                          <li key={idx}>{cause}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   <div className="wd-alert-meta">
                     FIRST: {fmtTime(alert.first_seen)} · LAST:{" "}
                     {fmtTime(alert.last_seen)} · ×{alert.occurrences}
@@ -358,21 +455,38 @@ export function WatchdogView({
                     <tr>
                       <th>IP</th>
                       <th>MAC</th>
+                      <th>HOST / DHCP_HOST</th>
                       <th>VENDOR</th>
                       <th>STATE</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {(snapshot?.arp.neighbors ?? []).map((n) => (
-                      <tr key={`${n.ip}-${n.mac}`}>
-                        <td className="mono">
-                          {n.ip} {n.is_gateway ? <span className="wd-mini-tag">GW</span> : null}
-                        </td>
-                        <td className="mono">{n.mac}</td>
-                        <td>{n.vendor ?? "—"}</td>
-                        <td>{n.state.toUpperCase()}</td>
-                      </tr>
-                    ))}
+                    {(snapshot?.arp.neighbors ?? []).map((n) => {
+                      const live =
+                        devicesByMac.get(normMac(n.mac)) ?? devicesByIp.get(n.ip);
+                      const hostName =
+                        live?.custom_name || live?.display_name || n.display_name || null;
+                      const dhcpHost = live?.dhcp?.hostname || n.dhcp_host || null;
+                      const isLaa = live?.is_randomized_mac || n.is_randomized_mac || false;
+                      return (
+                        <tr key={`${n.ip}-${n.mac}`}>
+                          <td className="mono">
+                            {n.ip} {n.is_gateway ? <span className="wd-mini-tag">GW</span> : null}
+                          </td>
+                          <td className="mono">
+                            {n.mac} {isLaa ? <span className="wd-mini-tag accent">LAA</span> : null}
+                          </td>
+                          <td>
+                            {hostName ? <strong>{hostName}</strong> : "—"}
+                            {dhcpHost && dhcpHost !== hostName ? (
+                              <span className="wd-meta mono"> ({dhcpHost})</span>
+                            ) : null}
+                          </td>
+                          <td>{live?.vendor ?? n.vendor ?? "—"}</td>
+                          <td>{n.state.toUpperCase()}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -431,6 +545,11 @@ export function WatchdogView({
                         <td className="mono">{m.external_port}</td>
                         <td className="mono">
                           {m.internal_client}:{m.internal_port}
+                          {(() => {
+                            const target = devicesByIp.get(m.internal_client);
+                            const name = target?.custom_name || target?.display_name || target?.dhcp?.hostname;
+                            return name ? <span className="wd-meta"> ({name})</span> : null;
+                          })()}
                         </td>
                         <td title={m.description || "unnamed"}>
                           {m.description || "—"}

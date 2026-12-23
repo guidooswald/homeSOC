@@ -1036,4 +1036,8 @@ export const FIELD_EXPLANATIONS: Record<string, Explanation> = {
     title: "WINDOWS TOAST NOTIFICATIONS",
     body: "Toggle native Windows 11 toast notifications for HIGH-severity watchdog alerts (5-minute cooldown per alert type).",
   },
+  rateStore: {
+    title: "RATE IN MICROSOFT STORE",
+    body: "Enjoying HomeSOC? Open the Microsoft Store review page (Store ID: 9NFLDWLSMKF4) to leave a rating or feedback.",
+  },
 };

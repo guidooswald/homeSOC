@@ -143,6 +143,7 @@ async fn start_scan_handler(
         Ok(mut res) => {
             baseline::evaluate_scan_drift_from_dir(&state.data_dir, &mut res, prev_scan.as_ref());
             let _ = InventoryStore::save_last_scan(&state.data_dir, &res);
+            state.watchdog.invalidate_host_cache();
             Ok(Json(res))
         }
         Err(msg) if msg.to_ascii_lowercase().contains("cancelled") => {
@@ -187,6 +188,7 @@ async fn update_device_meta_handler(
     store
         .update_meta(&update, &now)
         .map_err(ApiError::internal)?;
+    state.watchdog.invalidate_host_cache();
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -363,6 +365,14 @@ async fn clear_watchdog_alerts_handler(
     State(state): State<Arc<WebState>>,
 ) -> Json<WatchdogSnapshot> {
     Json(state.watchdog.clear_acknowledged_alerts())
+}
+
+async fn open_store_review_handler() -> Result<Json<serde_json::Value>, ApiError> {
+    tokio::task::spawn_blocking(homesoc_lib::open_microsoft_store_review_native)
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to launch Store review: {e}")))?
+        .map_err(ApiError::internal)?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn set_watchdog_settings_handler(
@@ -701,6 +711,7 @@ async fn main() {
         .route("/api/watchdog/alerts/unignore", post(unignore_watchdog_alert_handler))
         .route("/api/watchdog/alerts/clear", post(clear_watchdog_alerts_handler))
         .route("/api/watchdog/settings", post(set_watchdog_settings_handler))
+        .route("/api/open-store-review", post(open_store_review_handler))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .layer(middleware::from_fn_with_state(port, validate_local_request))
         .with_state(state);

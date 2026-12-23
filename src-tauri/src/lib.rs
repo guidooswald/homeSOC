@@ -97,6 +97,7 @@ async fn start_scan(
     if let Ok(ref mut res) = result {
         baseline::evaluate_scan_drift_from_dir(&state.data_dir, res, prev_scan.as_ref());
         let _ = InventoryStore::save_last_scan(&state.data_dir, res);
+        state.watchdog.invalidate_host_cache();
     }
 
     result
@@ -119,7 +120,11 @@ async fn update_device_meta(
     let _guard = state.store_lock.lock().await;
     let mut store = InventoryStore::load_from_dir(&state.data_dir)?;
     let now = Utc::now().to_rfc3339();
-    store.update_meta(&update, &now)
+    let res = store.update_meta(&update, &now);
+    if res.is_ok() {
+        state.watchdog.invalidate_host_cache();
+    }
+    res
 }
 
 #[tauri::command]
@@ -252,6 +257,67 @@ async fn remove_watchdog_ignore(
 #[tauri::command]
 async fn clear_watchdog_alerts(state: State<'_, AppState>) -> Result<WatchdogSnapshot, String> {
     Ok(state.watchdog.clear_acknowledged_alerts())
+}
+
+pub const MICROSOFT_STORE_REVIEW_URI: &str = "ms-windows-store://review/?ProductId=9NFLDWLSMKF4";
+pub const MICROSOFT_STORE_WEB_URL: &str = "https://apps.microsoft.com/detail/9NFLDWLSMKF4";
+
+pub fn open_microsoft_store_review_native() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let op: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+        let store_uri: Vec<u16> = MICROSOFT_STORE_REVIEW_URI
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                store_uri.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (rc as isize) > 32 {
+            return Ok(());
+        }
+
+        let web_url: Vec<u16> = MICROSOFT_STORE_WEB_URL
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let rc_web = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                web_url.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (rc_web as isize) > 32 {
+            Ok(())
+        } else {
+            Err("Could not open Microsoft Store review page".to_string())
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Microsoft Store review URI is only supported on Windows".to_string())
+    }
+}
+
+#[tauri::command]
+async fn open_microsoft_store_review() -> Result<(), String> {
+    tokio::task::spawn_blocking(open_microsoft_store_review_native)
+        .await
+        .map_err(|e| format!("Failed to launch Store review: {e}"))?
 }
 
 #[tauri::command]
@@ -704,6 +770,7 @@ pub fn run() {
             remove_watchdog_ignore,
             clear_watchdog_alerts,
             set_watchdog_settings,
+            open_microsoft_store_review,
             import_inventory,
             get_traffic_history,
             get_process_traffic,

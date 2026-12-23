@@ -3468,6 +3468,108 @@ body,
   background: var(--danger-dim);
 }
 
+/* Ensure high contrast when the 04: WATCHDOG tab is active (accent background) */
+.view-tab-btn.active .wd-tab-badge {
+  background: #171411;
+  border: 1px solid rgba(0, 0, 0, 0.45);
+}
+
+.view-tab-btn.active .wd-tab-badge.ok {
+  color: #8cd974;
+}
+
+.view-tab-btn.active .wd-tab-badge.warn {
+  color: #ffd166;
+}
+
+.view-tab-btn.active .wd-tab-badge.danger {
+  color: #ff8a86;
+}
+
+.rate-store-btn {
+  color: var(--accent-bright);
+  border-color: var(--accent);
+}
+
+.rate-store-btn:hover {
+  background: var(--accent-dim);
+}
+
+.wd-host-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.wd-host-chip-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.wd-host-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+}
+
+.wd-host-chip strong {
+  color: var(--text-primary);
+}
+
+.wd-host-chip.laa {
+  border-color: var(--accent);
+  color: var(--accent-bright);
+  background: var(--accent-dim);
+}
+
+.wd-host-chip.trust-safe {
+  border-color: var(--safe);
+  color: var(--safe);
+}
+
+.wd-host-chip.trust-suspicious {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.wd-host-chip.trust-untrusted {
+  border-color: var(--danger);
+  color: var(--danger-text);
+}
+
+.wd-causes-box {
+  margin-top: 5px;
+  padding: 5px 8px;
+  border-left: 2px solid var(--border-strong);
+  background: var(--bg-panel);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.wd-causes-title {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+
+.wd-causes-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 @keyframes wd-pulse-anim {
   0%, 100% {
     opacity: 1;
@@ -3569,7 +3671,7 @@ body,
 
 .watchdog-alerts-pane {
   flex: 0 0 auto;
-  max-height: 260px;
+  max-height: 360px;
   display: flex;
   flex-direction: column;
 }
@@ -3634,7 +3736,7 @@ body,
 
 .watchdog-alerts-list {
   overflow-y: auto;
-  max-height: 210px;
+  max-height: 310px;
   padding: 6px 10px;
   display: flex;
   flex-direction: column;
