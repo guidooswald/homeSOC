@@ -151,7 +151,7 @@ async fn fetch_upnp_xml(url: &str, expected_ip: Ipv4Addr) -> Option<String> {
         .ok()?;
 
     let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: {ip}:{port}\r\nUser-Agent: HomeSOC/0.1\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {ip}:{port}\r\nUser-Agent: HomeSOC/0.2\r\nConnection: close\r\n\r\n"
     );
     tokio::time::timeout(Duration::from_secs(2), stream.write_all(req.as_bytes()))
         .await

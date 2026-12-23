@@ -635,7 +635,7 @@ pub async fn verify_dns_online() -> Result<DnsVerifyResult, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent("HomeSOC/0.1")
+        .user_agent("HomeSOC/0.2")
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
 

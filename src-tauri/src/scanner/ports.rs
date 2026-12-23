@@ -450,7 +450,7 @@ pub(crate) async fn probe_tls_and_http(ip: Ipv4Addr, port: u16) -> (Option<TlsCe
         .and_then(|g| g.as_ref().and_then(|d| parse_x509_der(d)));
 
     let req = format!(
-        "GET / HTTP/1.1\r\nHost: {ip}:{port}\r\nUser-Agent: HomeSOC/0.1\r\nConnection: close\r\n\r\n"
+        "GET / HTTP/1.1\r\nHost: {ip}:{port}\r\nUser-Agent: HomeSOC/0.2\r\nConnection: close\r\n\r\n"
     );
     if tokio::time::timeout(Duration::from_millis(600), tls_stream.write_all(req.as_bytes()))
         .await
@@ -488,7 +488,7 @@ pub(crate) async fn probe_http(ip: Ipv4Addr, port: u16) -> (Option<u16>, Option<
     };
 
     let req = format!(
-        "GET / HTTP/1.1\r\nHost: {ip}:{port}\r\nUser-Agent: HomeSOC/0.1\r\nConnection: close\r\n\r\n"
+        "GET / HTTP/1.1\r\nHost: {ip}:{port}\r\nUser-Agent: HomeSOC/0.2\r\nConnection: close\r\n\r\n"
     );
     if tokio::time::timeout(Duration::from_millis(500), stream.write_all(req.as_bytes()))
         .await

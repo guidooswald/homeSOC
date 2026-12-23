@@ -1,6 +1,6 @@
 [package]
 name = "homesoc"
-version = "0.1.0"
+version = "0.2.0"
 description = "HomeSOC — Native Windows 11 Home Network Security Operations Center"
 authors = ["Guido Oswald"]
 license = "MIT"

@@ -2,7 +2,7 @@ param(
     [string]$IdentityName = "guidooswald.homeSOC",
     [string]$Publisher = "CN=4B938E11-DD71-4D17-BB73-B7B777963388",
     [string]$PublisherDisplayName = "guidooswald",
-    [string]$Version = "0.1.0.0"
+    [string]$Version = "0.2.0.0"
 )
 
 $ErrorActionPreference = "Stop"
@@ -60,7 +60,7 @@ $manifest = @"
     <DisplayName>HomeSOC</DisplayName>
     <PublisherDisplayName>$PublisherDisplayName</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <Description>Local Windows 11 network security operations center for LAN discovery, live per-process traffic monitoring, and Wi-Fi spectrum analysis.</Description>
+    <Description>Local Windows 11 network security operations center for LAN discovery, real-time ARP/UPnP/DNS/DHCP watchdogs, live per-process traffic monitoring, and Wi-Fi spectrum analysis.</Description>
   </Properties>
 
   <Dependencies>

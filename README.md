@@ -6,9 +6,11 @@
 
 **Home Network Security Operations Center for Windows 11**
 
-A fast, native desktop utility for LAN host discovery, live per-process ETW & socket monitoring, and 2.4 / 5 / 6 GHz Wi-Fi spectrum analysis — presented in a crisp, keyboard-friendly interface with Dark and Bright themes.
+A fast, native desktop utility for LAN host discovery, real-time ARP/UPnP/DNS/DHCP watchdogs, live per-process ETW & socket monitoring, and 2.4 / 5 / 6 GHz Wi-Fi spectrum analysis — presented in a crisp, keyboard-friendly interface with Dark and Bright themes.
 
-[![Version](https://img.shields.io/badge/version-0.1.0-d99b43)](#installation--building)
+**[📖 Step-by-Step Security Detection Guide (GUIDE.md)](GUIDE.md)**
+
+[![Version](https://img.shields.io/badge/version-0.2.0-d99b43)](#installation--building)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-1e1b17)](#requirements)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB)](https://tauri.app)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange)](https://www.rust-lang.org)
@@ -23,9 +25,11 @@ A fast, native desktop utility for LAN host discovery, live per-process ETW & so
 
 > *Sensitive network identifiers (IPs, MAC addresses, device names, hostnames, user paths, SSIDs, and BSSIDs) are blurred in the screenshots below.*
 
-| LAN Host Discovery & Trust Matrix | Live Per-Process ETW Traffic & Sockets | Wi-Fi Spectrum Analyzer (2.4 / 5 / 6 GHz) |
-| :---: | :---: | :---: |
-| ![LAN Host Discovery](store/assets/screenshot-1-lan.png) | ![Local Process Traffic](store/assets/screenshot-2-procs.png) | ![Wi-Fi Spectrum Analyzer](store/assets/screenshot-3-wifi.png) |
+| LAN Host Discovery & Trust Matrix | Live Per-Process ETW Traffic & Sockets |
+| :---: | :---: |
+| ![LAN Host Discovery](store/assets/screenshot-1-lan.png) | ![Local Process Traffic](store/assets/screenshot-2-procs.png) |
+| **Wi-Fi Spectrum Analyzer (2.4 / 5 / 6 GHz)** | **Real-Time Watchdog (ARP / UPnP / DNS / DHCP)** |
+| ![Wi-Fi Spectrum Analyzer](store/assets/screenshot-3-wifi.png) | ![Real-Time Watchdog](store/assets/screenshot-4-watchdog.png) |
 
 ---
 
@@ -54,7 +58,8 @@ A fast, native desktop utility for LAN host discovery, live per-process ETW & so
 
 ### `04: WATCHDOG` — Real-Time LAN & Router Watchdogs
 - **ARP / Gateway Spoofing Guard (every 5s, zero packets):** Reads Windows' kernel ARP neighbor cache (`GetIpNetTable2`) to detect gateway MAC takeovers and single MACs claiming multiple LAN IPv4 addresses.
-- **Router UPnP IGD Port-Forwarding Audit & Kill Switch (every 60s, RFC1918 LAN-only):** Queries your router's `InternetGatewayDevice` (`WANIPConnection`/`WANPPPConnection`) to list active port forwards, flag new-vs-baseline or sensitive ports (RDP, SMB, SSH, Telnet, DBs, Docker, ADB, VNC), and remove suspicious rules via a confirmed **`[DELETE]`** button.
+- **Host Metadata & Likely-Cause Explanations:** Automatically enriches alerts and ARP cache entries with `HOST`, `DHCP_HOST`, category, trust status, and `LAA / RANDOMIZED` tags from your host list and live DHCP cache, and displays tailored `POSSIBLE EXPLANATIONS` (e.g., distinguishing cross-subnet mobile VPN/AdGuard tunnels from real ARP spoofing).
+- **Router UPnP IGD Port-Forwarding Audit & Kill Switch (every 60s, RFC1918 LAN-only):** Queries your router's `InternetGatewayDevice` (`WANIPConnection`/`WANPPPConnection`) to list active port forwards with matched target hostnames, flag new-vs-baseline or sensitive ports (RDP, SMB, SSH, Telnet, DBs, Docker, ADB, VNC), and remove suspicious rules via a confirmed **`[DELETE]`** button.
 - **DNS & `hosts` File Guard (every 5s local + click-only `[VERIFY DNS]`):** Watches physical adapter DNS servers (VPN-aware) and Windows' `hosts` file SHA-256/entries locally; clicking **`[VERIFY DNS]`** compares fixed-IP canary domains against Cloudflare/Quad9 DoH and tests for NXDOMAIN hijacking.
 - **Rogue DHCP Server Guard (passive always-on + click-only `[PROBE DHCP]`):** Tracks adapter `Dhcpv4Server` changes and DHCP Option 54 (Server Identifier) broadcasts on UDP/67, with an on-demand `DHCPDISCOVER` probe (graceful fallback if Windows holds UDP/68).
 - **Persistent Alerts, Ignore Rules & Windows Toasts:** Stores the last 200 alerts and allowlist rules locally in `%APPDATA%\com.guidooswald.homesoc\watchdog_alerts.json`, anchors expectations to `baseline.json` (or auto-learns on launch), and triggers native Windows toast notifications for `high`-severity alerts (with a `[TOAST: ON/OFF]` toggle and 5-minute cooldown).
@@ -63,6 +68,7 @@ A fast, native desktop utility for LAN host discovery, live per-process ETW & so
 - **System telemetry dock:** Resizable split dock with **2/3 `LIVE_TRAFFIC`** and **1/3 `HOST_CPU`** (1 Hz Win32 `GetSystemTimes`).
 - **Browser Picker Modal:** Clicking any HTTP/HTTPS port, external IP, or reference URL opens a picker listing installed browsers, an **Incognito / Private** toggle, and a **Copy URL** button.
 - **Dark & Bright themes:** Persisted theme toggle that also themes the native Windows 11 title bar and window borders via Win32 `DwmSetWindowAttribute`.
+- **Microsoft Store Feedback:** One-click **`[★ RATE]`** button in the top bar opening the Microsoft Store review page (`ms-windows-store://review/?ProductId=9NFLDWLSMKF4`).
 - **Build traceability:** Displays the version, git commit count build number, and short SHA directly in the Windows title bar, browser tab title, and header badge.
 
 ---
@@ -203,6 +209,7 @@ homeSOC/
 │   ├── src/browser.rs      # Installed browser discovery & validated launcher
 │   └── src/store.rs        # Atomic local JSON inventory store
 ├── store/                  # Microsoft Store descriptions (EN/DE/ES/FR) & assets
+├── GUIDE.md                # Step-by-step network & host threat detection guide
 ├── LICENSE                 # MIT License
 ├── PRIVACY.md              # Privacy policy
 └── SECURITY_REPORT.md      # Security audit & remediation report

@@ -238,7 +238,7 @@ Host: {ip}:{port}\r\n\
 Content-Type: text/xml; charset=\"utf-8\"\r\n\
 Content-Length: {}\r\n\
 SOAPACTION: \"{service_type}#{action}\"\r\n\
-User-Agent: HomeSOC/0.1\r\n\
+User-Agent: HomeSOC/0.2\r\n\
 Connection: close\r\n\r\n{body}",
         body.len()
     );
@@ -335,7 +335,7 @@ pub async fn audit_upnp_igd(gateway_ip: Option<Ipv4Addr>) -> UpnpIgdState {
     };
 
     let get_req = format!(
-        "GET {path} HTTP/1.1\r\nHost: {ip}:{port}\r\nUser-Agent: HomeSOC/0.1\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {ip}:{port}\r\nUser-Agent: HomeSOC/0.2\r\nConnection: close\r\n\r\n"
     );
     let Ok((status, xml)) = raw_http_request(ip, port, get_req.as_bytes()).await else {
         return UpnpIgdState {

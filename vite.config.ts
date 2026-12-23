@@ -15,7 +15,7 @@ function gitValue(cmd: string, fallback: string): string {
 }
 
 const pkg = JSON.parse(fs.readFileSync("package.json", "utf8")) as { version?: string };
-const appVersion = pkg.version ?? "0.1.0";
+const appVersion = pkg.version ?? "0.2.0";
 const buildNumber = gitValue("git rev-list --count HEAD", "0");
 const buildHash = gitValue("git rev-parse --short HEAD", "dev");
 
